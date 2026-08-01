@@ -1,0 +1,21 @@
+{
+    "name": "Andreleandrodev.MeshesHub.Fbx",
+    "references": [
+        "Andreleandrodev.MeshesHub.Editor",
+        "Unity.Formats.Fbx.Editor"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "versionDefines": [
+        {
+            "name": "com.unity.formats.fbx",
+            "expression": "",
+            "define": "MESHESHUB_FBX_EXPORTER"
+        }
+    ],
+    "defineConstraints": [
+        "MESHESHUB_FBX_EXPORTER"
+    ]
+}
