@@ -90,6 +90,22 @@ The **Decimate** section takes triangles out while keeping the shape. It prices 
 how far the surface would move if its two ends were merged, then spends the cheapest first, so
 a flat panel is simplified long before a corner is touched.
 
+**Selected Faces Only** simplifies just the faces you picked in the view and leaves everything
+else exactly as it is, vertex for vertex, keeping its UVs and everything else on it. Nothing
+outside the selection is worked out again, only copied. The ring of points where your selection
+meets the rest of the mesh is held in place, so the simplified part still joins on with no
+crack. With it on, every number in the section counts your selection rather than the mesh, so
+keeping half means half of what you picked; with it off, the whole mesh is simply every face
+picked, and it is the same code doing the same thing.
+
+Pick too few faces, or faces scattered apart from one another, and there is nothing that can
+be collapsed at all: every point of them is shared with a face outside the selection, and
+those are pinned. The panel says so and greys the button rather than looking like it did
+nothing. Pick a patch of faces that touch each other.
+
+The selection survives the decimation, so you can pick a part, simplify it, look at it and
+simplify it again.
+
 Aim at a **percentage of the triangles**, an exact **triangle count**, or a **vertex budget**.
 **Set Up For A Collider** sets the whole thing up in one press for a convex `MeshCollider`:
 255 vertices, which is as many as PhysX will cook a convex hull out of before it starts

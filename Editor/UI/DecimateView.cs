@@ -45,10 +45,19 @@ namespace MeshesHub.UI
         private static Texture Simplified()
             => Icons.OfType(typeof(LODGroup)) ?? Icons.First("PreMatCube", "MeshFilter Icon");
 
-        public static DecimateAction Draw(DecimateSettings settings, int faceCount, int pointCount,
+        // scope is what a decimation would be allowed to touch: the whole mesh, or the faces
+        // that are picked. Every number in here is read off it, so the panel and the run
+        // cannot disagree about how much there is to work with.
+        public static DecimateAction Draw(DecimateSettings settings, DecimateScope scope, int wholeFaces,
             bool showing, ResultPreview preview, Mesh result, string note, ref float previewHeight,
             ref bool wantsRepaint)
         {
+            int faceCount = scope?.Faces ?? 0;
+            int pointCount = scope?.Points ?? 0;
+
+            DrawScope(settings);
+
+            EditorGUILayout.Space(4f);
             DrawTarget(settings, faceCount, pointCount);
 
             EditorGUILayout.Space(4f);
@@ -61,9 +70,25 @@ namespace MeshesHub.UI
             wantsRepaint |= DrawPreview(settings, showing, preview, result, note, ref previewHeight);
 
             EditorGUILayout.Space(4f);
-            DrawWarnings(settings, faceCount, pointCount);
+            DrawWarnings(settings, scope, faceCount, pointCount, wholeFaces);
 
-            return DrawButtons(settings, faceCount, pointCount);
+            return DrawButtons(settings, scope, faceCount, pointCount);
+        }
+
+        // First in the section, because it changes what every number below it is counting.
+        // Only the numbers change, never how many controls there are, so pressing it partway
+        // through a pass is safe: a slider whose range moved is still one slider. How much is
+        // picked is said on the counts line further down rather than here, so there is one
+        // place that counts and not two, and so this does not have a label that comes and goes
+        // with the toggle sitting right above it.
+        private static void DrawScope(DecimateSettings settings)
+        {
+            settings.selectedOnly = EditorGUILayout.Toggle(
+                new GUIContent("Selected Faces Only", "Simplify only the faces picked in the view and leave the "
+                    + "rest of the mesh exactly as it is, down to the last vertex. The ring where the selection "
+                    + "meets the rest is held in place, so the simplified part still joins on with no crack. "
+                    + "Off, the whole mesh is the selection."),
+                settings.selectedOnly);
         }
 
         private static bool DrawPreview(DecimateSettings settings, bool showing, ResultPreview preview,
@@ -208,11 +233,21 @@ namespace MeshesHub.UI
                     + "collider is."),
                 settings.keepSeams);
 
-            settings.weldOutput = EditorGUILayout.Toggle(
-                new GUIContent("Drop UVs And Normals", "One vertex per position and nothing else on it. A "
-                    + "collider carries none of that, and the copies at every seam are what put a mesh over a "
-                    + "vertex budget while the count in the panel said it was under."),
-                settings.weldOutput);
+            // Greyed rather than hidden while the scope is on, since a mesh keeps one UV per
+            // vertex for the whole of itself and there is no dropping them from some faces
+            // and not others. Doing it at all would strip geometry that was deliberately
+            // left out of the selection.
+            using (new EditorGUI.DisabledScope(settings.selectedOnly))
+            {
+                settings.weldOutput = EditorGUILayout.Toggle(
+                    new GUIContent("Drop UVs And Normals", settings.selectedOnly
+                        ? "Not available while only the selected faces are being decimated: UVs belong to the "
+                        + "whole mesh at once, so dropping them would take them off the faces you left out too."
+                        : "One vertex per position and nothing else on it. A collider carries none of that, and "
+                        + "the copies at every seam are what put a mesh over a vertex budget while the count in "
+                        + "the panel said it was under."),
+                    settings.weldOutput);
+            }
 
             settings.recalculateNormals = EditorGUILayout.Toggle(
                 new GUIContent("Recalculate Normals", "Collapsing moves the surface, so the normals it "
@@ -242,14 +277,29 @@ namespace MeshesHub.UI
         // partway through a pass that has already been laid out, and a box that appears in
         // that pass is a control the layout never allowed for. What changes is what the box
         // says, which costs nothing.
-        private static void DrawWarnings(DecimateSettings settings, int faceCount, int pointCount)
+        private static void DrawWarnings(DecimateSettings settings, DecimateScope scope, int faceCount,
+            int pointCount, int wholeFaces)
         {
-            EditorGUILayout.LabelField(
-                $"{faceCount} triangles and {pointCount} points going in, "
-                + $"{Wanted(settings, faceCount, pointCount)}.",
+            EditorGUILayout.LabelField(settings.selectedOnly
+                ? $"{faceCount} of {wholeFaces} triangles picked, {pointCount} points free to move, "
+                    + $"{Wanted(settings, faceCount, pointCount)}."
+                : $"{faceCount} triangles and {pointCount} points going in, "
+                    + $"{Wanted(settings, faceCount, pointCount)}.",
                 EditorStyles.wordWrappedMiniLabel);
 
-            if (settings.weldOutput)
+            // Before everything else, because when this is the case nothing else in the
+            // section can happen and saying anything else first would be burying it.
+            if (settings.selectedOnly && scope != null && !scope.AnyCollapsible)
+            {
+                EditorGUILayout.HelpBox("You have picked too few faces, or faces too far apart, to decimate. "
+                    + "Every point of the selection is shared with a face outside it, and those are held in "
+                    + "place so the rest of the mesh cannot move. Pick a patch of faces that touch each other.",
+                    MessageType.Warning);
+
+                return;
+            }
+
+            if (settings.WeldsOutput)
             {
                 EditorGUILayout.HelpBox("Every UV, colour and normal is dropped, and the skinning and blend "
                     + "shapes go with them. That is what a collider wants and not what a visible mesh does.",
@@ -268,8 +318,11 @@ namespace MeshesHub.UI
                 return;
             }
 
-            EditorGUILayout.HelpBox("The UVs, materials and submeshes all come through. Only the shape is "
-                + "simplified, and the mesh that is open is never written to.", MessageType.Info);
+            EditorGUILayout.HelpBox(settings.selectedOnly
+                ? "Everything outside the selection comes through exactly as it is, vertex for vertex, with "
+                + "its UVs and everything else on it untouched. Only the picked faces are worked out again."
+                : "The UVs, materials and submeshes all come through. Only the shape is simplified, and the "
+                + "mesh that is open is never written to.", MessageType.Info);
         }
 
         private static string Wanted(DecimateSettings settings, int faceCount, int pointCount)
@@ -280,7 +333,8 @@ namespace MeshesHub.UI
             return $"aiming for {settings.TargetFaces(faceCount)} triangles or fewer";
         }
 
-        private static DecimateAction DrawButtons(DecimateSettings settings, int faceCount, int pointCount)
+        private static DecimateAction DrawButtons(DecimateSettings settings, DecimateScope scope,
+            int faceCount, int pointCount)
         {
             // Where the result goes is chosen next to the button that makes it, since it is
             // the one thing about a decimation that cannot be undone by looking at it.
@@ -289,7 +343,10 @@ namespace MeshesHub.UI
                     + "both reach, or start a session on the result and leave what is open behind untouched."),
                 settings.into);
 
-            bool anything = settings.Reaches(faceCount, pointCount);
+            // Both have to hold: there has to be something to gain, and there has to be
+            // somewhere it could come from. A selection with nothing collapsible in it fails
+            // the second whatever the target says.
+            bool anything = settings.Reaches(faceCount, pointCount) && (scope?.AnyCollapsible ?? false);
 
             using (new EditorGUI.DisabledScope(!anything))
             {

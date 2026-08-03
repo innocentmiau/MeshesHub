@@ -221,22 +221,29 @@ namespace MeshesHub.UI
         private string _stats = "";
         private MeshFaces _statsFor;
 
-        // How many distinct positions the mesh has, which is not its vertex count and is what
-        // a decimation budget is counted in. Kept the same way the stats line is, since the
-        // panel asks on every repaint and working it out reads every vertex of the mesh.
-        private int _points;
-        private MeshFaces _pointsFor;
+        // What a decimation would be allowed to touch, and how much of it there is. Worked out
+        // again only when the mesh, the selection or the scope toggle changes, since the panel
+        // asks on every repaint and this reads every face of the mesh.
+        private DecimateScope _scope;
+        private MeshFaces _scopeFor;
+        private int _scopeSelection = -1;
+        private bool _scopeSelected;
 
         // The picture of what a decimation would give, and what it was built from. None of it
         // survives a reload, which is right: it is a copy of a copy and is worth nothing once
         // the working mesh it was taken off has gone.
         private ResultPreview _previewPane;
         private Mesh _resultPreview;
+        private int[] _previewFaceMap;
         private string _previewNote = "";
         private DecimateSettings _previewBuilt;
         private DecimateSettings _previewWanted;
         private int _previewBuiltFor;
         private double _previewSettleAt;
+
+        // Which selection the picture was built from, since with the scope on a different
+        // selection is a different result even though not one setting has moved.
+        private int _previewBuiltSelection = -1;
 
         // Whether the decimate section has a viewport in it, read once at the top of the pass
         // for the same reason the Look and UV Editor buttons are: it decides how many
@@ -1841,7 +1848,7 @@ namespace MeshesHub.UI
 
             bool turned = false;
 
-            DecimateAction action = DecimateView.Draw(decimateSettings, Faces().FaceCount, PointCount(),
+            DecimateAction action = DecimateView.Draw(decimateSettings, Scope(), Faces().FaceCount,
                 _previewSection, PreviewPane(), _resultPreview, _previewNote,
                 ref decimatePreviewHeight, ref turned);
 
@@ -1891,7 +1898,9 @@ namespace MeshesHub.UI
                 return;
             }
 
-            if (_previewBuiltFor == source.GetInstanceID() && decimateSettings.SameResultAs(_previewBuilt)) return;
+            if (_previewBuiltFor == source.GetInstanceID() && decimateSettings.SameResultAs(_previewBuilt)
+                && _previewBuiltSelection == ScopedSelectionVersion())
+                return;
 
             // Repainting on purpose, and the only place in this window that asks for one
             // without something having happened. It is what keeps the clock running while
@@ -1911,10 +1920,18 @@ namespace MeshesHub.UI
             // decimator hands nothing back for, is not asked again on the very next pass.
             _previewBuilt = decimateSettings.Snapshot();
             _previewBuiltFor = source.GetInstanceID();
+            _previewBuiltSelection = ScopedSelectionVersion();
 
             DiscardResultPreview();
 
-            int faceCount = Faces().FaceCount;
+            DecimateScope scope = Scope();
+
+            if (scope == null) return;
+
+            // Counted over the scope rather than the mesh, so a small patch picked on a huge
+            // model previews instantly instead of being turned down for the size of something
+            // it is not going to touch.
+            int faceCount = scope.Faces;
 
             // The one thing this pane must not do is make the window it is in feel slow.
             // A hundred thousand faces takes seconds to collapse, and doing that behind a
@@ -1926,7 +1943,13 @@ namespace MeshesHub.UI
                 return;
             }
 
-            if (!decimateSettings.Reaches(faceCount, PointCount()))
+            if (!scope.AnyCollapsible)
+            {
+                _previewNote = "Nothing in the selection can be collapsed.";
+                return;
+            }
+
+            if (!decimateSettings.Reaches(faceCount, scope.Points))
             {
                 _previewNote = "The target is already what the mesh is.";
                 return;
@@ -1934,7 +1957,12 @@ namespace MeshesHub.UI
 
             try
             {
-                _resultPreview = MeshDecimator.Decimate(source, decimateSettings);
+                // The map is kept with it, so handing the picture over as the real result
+                // carries the selection through exactly as decimating again would. Without
+                // that, whether the selection survived would depend on whether the preview
+                // happened to be ready, which is no way for a tool to behave.
+                _resultPreview = MeshDecimator.Decimate(source, decimateSettings, DecimateSelection(),
+                    out _previewFaceMap);
             }
             catch (Exception exception)
             {
@@ -1951,32 +1979,92 @@ namespace MeshesHub.UI
             _previewNote = $"{_resultPreview.triangles.Length / 3} triangles, {_resultPreview.vertexCount} vertices";
         }
 
+        // The mesh the preview is showing, when it was built from this same source under these
+        // same settings, handed over for good. Null whenever there is any doubt, and the
+        // caller decimates properly instead.
+        private Mesh TakeResultPreview(Mesh source, out int[] faceMap)
+        {
+            faceMap = null;
+
+            if (!_resultPreview) return null;
+            if (_previewBuiltFor != source.GetInstanceID()) return null;
+            if (_previewBuiltSelection != ScopedSelectionVersion()) return null;
+            if (!decimateSettings.SameResultAs(_previewBuilt)) return null;
+
+            Mesh taken = _resultPreview;
+            faceMap = _previewFaceMap;
+
+            // Let go without destroying it, which DiscardResultPreview would do. The next
+            // pass finds no preview and builds one against whatever the working mesh is by
+            // then, which is this mesh.
+            _resultPreview = null;
+            _previewFaceMap = null;
+            _previewBuilt = null;
+            _previewNote = "";
+
+            return taken;
+        }
+
         private void DiscardResultPreview()
         {
             if (_resultPreview)
                 DestroyImmediate(_resultPreview);
 
             _resultPreview = null;
+            _previewFaceMap = null;
             _previewNote = "";
         }
 
-        // How many positions the mesh has, as against how many vertices, which is what a
-        // vertex budget is counted in. Worked out once per set of faces and kept, since the
-        // panel asks for it on every repaint.
-        private int PointCount()
+        // Which faces a decimation may touch and how many points inside them are free to move.
+        // Rebuilt when the mesh changes, and while the scope is on, whenever the selection
+        // does. That is once per click rather than once per repaint, which it has to be: it
+        // reads every face of the mesh.
+        private DecimateScope Scope()
         {
             MeshFaces faces = Faces();
+            bool scoped = decimateSettings.selectedOnly;
 
-            if (_pointsFor == faces) return _points;
+            if (_scope != null && _scopeFor == faces && _scopeSelected == scoped
+                && (!scoped || _scopeSelection == selection.Version))
+                return _scope;
 
-            HashSet<int> points = new HashSet<int>();
-            foreach (int point in faces.Welded)
-                points.Add(point);
+            _scope = MeshDecimator.Scope(Working(), scoped ? selection.Lookup : null);
+            _scopeFor = faces;
+            _scopeSelected = scoped;
+            _scopeSelection = selection.Version;
 
-            _points = points.Count;
-            _pointsFor = faces;
+            return _scope;
+        }
 
-            return _points;
+        private HashSet<int> DecimateSelection()
+            => decimateSettings.selectedOnly ? selection.Lookup : null;
+
+        // Minus one while the scope is off, so a selection changing under a whole mesh
+        // decimation is not a reason to build the picture again: it changes nothing about it.
+        private int ScopedSelectionVersion() => decimateSettings.selectedOnly ? selection.Version : -1;
+
+        // The selection put through an old-to-new face map. Faces that did not survive drop
+        // out of it, which is most of them on a heavy reduction and none of them on the
+        // untouched half of a scoped one. With no map there is nothing to carry it through,
+        // which is the case when the picture was taken over rather than built here.
+        private void CarrySelection(int[] faceMap)
+        {
+            if (faceMap == null || faceMap.Length == 0)
+            {
+                selection.Clear();
+                return;
+            }
+
+            List<int> carried = new List<int>(selection.Count);
+
+            foreach (int face in selection.Faces)
+            {
+                if (face < 0 || face >= faceMap.Length) continue;
+                if (faceMap[face] >= 0)
+                    carried.Add(faceMap[face]);
+            }
+
+            selection.Restore(carried);
         }
 
         private void RunDecimate()
@@ -1986,12 +2074,19 @@ namespace MeshesHub.UI
             Mesh source = Working();
             if (!source) return;
 
-            Mesh result = null;
+            // The preview has usually just built this exact mesh out of this exact source, and
+            // collapsing a hundred thousand faces twice over to arrive at the same answer is
+            // seconds spent for nothing. Taken rather than copied: the preview lets go of it
+            // entirely, since the window is about to own it as the working mesh.
+            Mesh result = TakeResultPreview(source, out int[] faceMap);
 
             try
             {
-                EditorUtility.DisplayProgressBar("Decimating", "Collapsing edges", .5f);
-                result = MeshDecimator.Decimate(source, decimateSettings);
+                if (!result)
+                {
+                    EditorUtility.DisplayProgressBar("Decimating", "Collapsing edges", .5f);
+                    result = MeshDecimator.Decimate(source, decimateSettings, DecimateSelection(), out faceMap);
+                }
             }
             catch (Exception exception)
             {
@@ -2019,17 +2114,21 @@ namespace MeshesHub.UI
             if (decimateSettings.ToNewSession)
                 SuggestOutputName(NewMeshName());
 
-            // Face numbers mean nothing after this: most of them are gone and the rest have
-            // moved. Anything held over would be pointing at whatever now sits at that index.
+            // Faces are renumbered by this, so the selection is carried through the map rather
+            // than left holding numbers that now mean other faces. Working on a part means
+            // picking it, simplifying it, looking at it and simplifying it again, and that is
+            // unusable if the selection dies on the first press. Without a map, which is the
+            // case when the picture was taken rather than built here, there is nothing to
+            // carry it through and it goes.
             //
             // RememberSelection is not optional and is the same order every other operation
-            // that changes the face count uses. Clearing the selection without it leaves the
+            // that changes the face count uses. Changing the selection without it leaves the
             // end of frame watcher seeing a change nobody accounted for, and it records a
             // step of its own holding the selection from before the decimation. Stepping back
             // then lands on that one first, which puts old face numbers onto the new mesh, and
             // since a step with no mesh in it does not rebuild the faces there is nothing to
             // prune them: the next repaint reads off the end of the array.
-            selection.Clear();
+            CarrySelection(faceMap);
             RememberSelection();
             _uvSession = null;
 
@@ -2234,10 +2333,16 @@ namespace MeshesHub.UI
         {
             selectionSettings.selecting = !selectionSettings.selecting;
 
-            if (!selectionSettings.selecting)
-                selection.Clear();
+            // Turning it off brings nothing up. The section is opened as a way of showing
+            // what was just switched on, and putting it in the way on the way back out is
+            // the opposite of what asking for it off means.
+            if (selectionSettings.selecting)
+            {
+                _wantedSection = Section.SELECTION;
+                return;
+            }
 
-            _wantedSection = Section.SELECTION;
+            selection.Clear();
         }
 
         private void OpenDecimate(DecimateInto into)

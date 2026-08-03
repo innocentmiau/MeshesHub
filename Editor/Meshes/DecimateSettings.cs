@@ -44,6 +44,11 @@ namespace MeshesHub.Meshes
         public bool keepBorders = true;
         public bool keepSeams = true;
 
+        // Only the faces that are picked, leaving the rest of the mesh exactly as it is. Off
+        // by default: decimating the whole thing is what the section is normally for, and the
+        // whole thing is only this with every face picked.
+        public bool selectedOnly = false;
+
         // One vertex per point, every UV, normal and colour dropped. A collider carries
         // none of that and the split copies at every seam are what put a mesh over the
         // vertex limit while it looked like it was under it.
@@ -56,6 +61,13 @@ namespace MeshesHub.Meshes
         public bool previewResult = true;
 
         public bool ToNewSession => into == DecimateInto.NEW_SESSION;
+
+        // Dropping the UVs is all or nothing and cannot be scoped. A mesh keeps one UV per
+        // vertex for the whole of itself, so there is no such thing as dropping them from
+        // some faces and not others: doing it at all would take them off geometry that was
+        // deliberately left out of the selection. So the two do not go together, and the
+        // panel greys the toggle rather than letting it quietly mean something else.
+        public bool WeldsOutput => weldOutput && !selectedOnly;
 
         // Vertex targets are counted in points, which is what a collider is cooked from and
         // what a weld comes out at. A mesh keeping its UVs comes out with more vertices than
@@ -80,12 +92,15 @@ namespace MeshesHub.Meshes
         public bool Reaches(int faceCount, int pointCount)
             => TargetFaces(faceCount) < faceCount || TargetPoints(pointCount) < pointCount;
 
+        // A collider is a whole mesh or it is nothing, so this turns the scope off with the
+        // rest of it rather than leaving a preset that cannot do what its name says.
         public void ForCollider()
         {
             target = DecimateTarget.VERTICES;
             vertices = COLLIDER_VERTEX_LIMIT;
             weldOutput = true;
             keepSeams = false;
+            selectedOnly = false;
         }
 
         // Whether two of these would decimate a mesh into the same thing. Deliberately not
@@ -98,7 +113,8 @@ namespace MeshesHub.Meshes
             if (target != other.target) return false;
             if (keepBorders != other.keepBorders) return false;
             if (keepSeams != other.keepSeams) return false;
-            if (weldOutput != other.weldOutput) return false;
+            if (selectedOnly != other.selectedOnly) return false;
+            if (WeldsOutput != other.WeldsOutput) return false;
             if (recalculateNormals != other.recalculateNormals) return false;
 
             return target switch
@@ -120,6 +136,7 @@ namespace MeshesHub.Meshes
                 vertices = vertices,
                 keepBorders = keepBorders,
                 keepSeams = keepSeams,
+                selectedOnly = selectedOnly,
                 weldOutput = weldOutput,
                 recalculateNormals = recalculateNormals,
                 previewResult = previewResult

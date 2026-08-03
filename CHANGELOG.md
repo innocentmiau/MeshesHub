@@ -71,6 +71,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   spent before corners are.
   - Target by **percentage of triangles**, an exact **triangle count**, or a **vertex
     budget**.
+  - **Selected Faces Only**, off by default. Simplifies just the faces picked in the view
+    and leaves the rest of the mesh **exactly as it is, vertex for vertex**, with its UVs,
+    colours, skinning and blend shapes untouched: nothing outside the selection is worked
+    out again, only copied.
+    - The ring of points where the selection meets the rest is held in place, so the
+      simplified part still joins on with no crack along the seam. That falls out of the
+      one rule the whole thing rests on: a point may only move when every face standing on
+      it is inside the selection.
+    - Every number in the section counts the selection instead of the mesh, so **keep 50%**
+      means half of what you picked. Off, the whole mesh is simply every face picked, and
+      the two run through the same code: a scope of everything comes out byte for byte the
+      same as no scope at all.
+    - Picking a handful of faces, or faces scattered apart from each other, leaves nothing
+      that can be collapsed at all, since every point of them is shared with a face outside.
+      It says so and disables the button rather than looking like it did nothing.
+    - The selection is carried through the decimation rather than thrown away, so a part can
+      be picked, simplified, looked at and simplified again.
+    - **Drop UVs And Normals** is greyed while this is on: a mesh keeps one UV per vertex for
+      the whole of itself, so there is no dropping them from some faces and not others.
   - **Set Up For A Collider** in one press: 255 vertices, which is what PhysX cooks a
     convex hull out of before it starts quietly dropping the rest, material seams let go
     and every UV dropped.

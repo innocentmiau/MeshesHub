@@ -58,6 +58,7 @@ namespace MeshesHub.Meshes
         private readonly Vector3[] _points;
         private readonly int[] _corners;
         private readonly int[] _subMeshOf;
+        private readonly DecimateScope _scope;
 
         private readonly Quadric[] _quadrics;
         private readonly bool[] _pointAlive;
@@ -82,10 +83,19 @@ namespace MeshesHub.Meshes
         private int PointCount => _points.Length;
 
         public static DecimateOutcome Run(Vector3[] points, int[] corners, int[] subMeshOf, DecimateSettings settings)
-            => new Decimator(points, corners, subMeshOf).Reduce(settings);
+            => Run(points, corners, subMeshOf, settings, null);
 
-        private Decimator(Vector3[] points, int[] corners, int[] subMeshOf)
+        // selected is the faces the collapse may touch, or null for the whole mesh, which is
+        // the same thing said the short way. Everything below reads the scope rather than the
+        // set, so there is one path through here whichever it was.
+        public static DecimateOutcome Run(Vector3[] points, int[] corners, int[] subMeshOf,
+            DecimateSettings settings, HashSet<int> selected)
+            => new Decimator(points, corners, subMeshOf, new DecimateScope(points, corners, subMeshOf, selected))
+                .Reduce(settings);
+
+        private Decimator(Vector3[] points, int[] corners, int[] subMeshOf, DecimateScope scope)
         {
+            _scope = scope;
             // Copied, since collapsing moves them and the caller still needs the mesh it
             // handed over if the decimation is thrown away.
             _points = (Vector3[])points.Clone();
@@ -128,43 +138,50 @@ namespace MeshesHub.Meshes
 
         // A point nothing is standing on does not count towards the vertex target and must
         // not, or a mesh carrying loose vertices can never reach one. A face with no area
-        // has no plane to build a quadric from, so it goes here rather than poisoning
-        // everything that touches it with a zero normal.
+        // has no plane to build a quadric from, so the scope threw it out already rather than
+        // letting it poison everything that touches it with a zero normal.
+        //
+        // The two counts are of what is inside the scope, never of the whole mesh. They are
+        // what the target is measured against, and asking to keep half of a selection has to
+        // mean half of that selection and not half of the model it was made on.
         private void BuildFaces()
         {
             for (int face = 0; face < FaceCount; face++)
             {
-                int a = _corners[face * 3];
-                int b = _corners[face * 3 + 1];
-                int c = _corners[face * 3 + 2];
+                _faceAlive[face] = _scope.FaceAlive(face);
+                if (!_faceAlive[face]) continue;
 
-                if (a == b || b == c || a == c || Area(face) <= 0f)
-                {
-                    _faceAlive[face] = false;
-                    continue;
-                }
+                for (int at = 0; at < 3; at++)
+                    _facesOf[_corners[face * 3 + at]].Add(face);
 
-                _facesOf[a].Add(face);
-                _facesOf[b].Add(face);
-                _facesOf[c].Add(face);
-
-                _facesLeft++;
+                if (_scope.FaceInside(face))
+                    _facesLeft++;
             }
 
             for (int point = 0; point < PointCount; point++)
             {
                 if (_facesOf[point].Count == 0) continue;
 
+                // Alive means it exists and has faces on it. Whether it may be moved is the
+                // scope's business and is asked separately, in Push.
                 _pointAlive[point] = true;
-                _pointsLeft++;
+
+                if (_scope.PointFree(point))
+                    _pointsLeft++;
             }
         }
 
+        // Only the faces inside the scope are worth pricing. A quadric is read in exactly one
+        // place, when an edge with both ends free is priced, and a point touched by anything
+        // outside the scope is not free, so every plane a face outside it would add lands on
+        // a point nothing will ever ask about. On a small selection over a large model that
+        // is the difference between one pass over the part being worked on and one over the
+        // whole model.
         private void BuildQuadrics(DecimateSettings settings)
         {
             for (int face = 0; face < FaceCount; face++)
             {
-                if (!_faceAlive[face]) continue;
+                if (!_faceAlive[face] || !_scope.FaceInside(face)) continue;
 
                 Vector3 corner = _points[_corners[face * 3]];
                 Vector3 normal = Normal(face);
@@ -193,7 +210,10 @@ namespace MeshesHub.Meshes
 
             for (int face = 0; face < FaceCount; face++)
             {
-                if (!_faceAlive[face]) continue;
+                // Same reasoning as the quadrics. An edge with both ends free is shared only
+                // by faces inside the scope, so leaving the rest out cannot change how many
+                // faces any edge that matters here is counted as having.
+                if (!_faceAlive[face] || !_scope.FaceInside(face)) continue;
 
                 for (int at = 0; at < 3; at++)
                 {
@@ -255,7 +275,7 @@ namespace MeshesHub.Meshes
 
             for (int face = 0; face < FaceCount; face++)
             {
-                if (!_faceAlive[face]) continue;
+                if (!_faceAlive[face] || !_scope.FaceInside(face)) continue;
 
                 for (int at = 0; at < 3; at++)
                 {
@@ -458,6 +478,11 @@ namespace MeshesHub.Meshes
         {
             if (first == second) return;
             if (!_pointAlive[first] || !_pointAlive[second]) return;
+
+            // The one gate on the whole scoped feature. An edge with either end pinned is
+            // never priced, so it can never be the cheapest thing available and can never be
+            // taken, and nothing outside the scope is touched by anything downstream of here.
+            if (!_scope.PointFree(first) || !_scope.PointFree(second)) return;
 
             Quadric merged = _quadrics[first] + _quadrics[second];
             Vector3 position = BestPoint(merged, first, second);
