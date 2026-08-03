@@ -69,7 +69,12 @@ adding to the mesh that is open, leave them alone: those carry on working the sa
 
 **Right clicking the mesh view** opens the quick actions. **Select Faces** turns face picking
 on, and choosing it again turns it off and drops the selection with it. **Select All**,
-**Select None** and **Invert Selection** sit under it. **Unwrap UVs (Automatic)** runs the
+**Select None**, **Invert Selection** and **Select Connected** sit under it. **Select
+Connected** takes the whole piece whatever is selected is standing on: click one face of a
+model made of several separate pieces and this picks out that piece and nothing else. It
+follows joins however sharply the surface turns, and it goes by position rather than by vertex
+index, so a piece split at a UV seam is still one piece while two pieces that merely touch
+stay apart. It is in the **Select** section too. **Unwrap UVs (Automatic)** runs the
 unwrap straight away and brings the UV section up so the margins and the channel it used are
 there to change. **Decimate Mesh** and **Create Decimated Mesh** open the decimate section set
 up for one or the other rather than running anything, since a target wants looking at first.

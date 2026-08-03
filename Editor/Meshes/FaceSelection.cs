@@ -141,6 +141,38 @@ namespace MeshesHub.Meshes
             Changed();
         }
 
+        // Everything reachable from what is already picked by stepping from face to face
+        // across shared edges, however sharply the surface turns on the way. One click on a
+        // piece and this takes the whole of that piece.
+        //
+        // What counts as joined is what MeshFaces counts as joined, which is welded by
+        // position and not by vertex index. So two shells modelled apart and combined into
+        // one mesh stay apart here even where they touch, unless they actually share corners,
+        // and a shell whose own vertices were split at a UV seam is still one piece. That is
+        // the distinction that makes this worth having: it is the difference between "this
+        // object" and "everything the click could reach".
+        public void GrowConnected(MeshFaces meshFaces)
+        {
+            if (faces.Count == 0) return;
+
+            HashSet<int> reached = new HashSet<int>(faces);
+            Queue<int> pending = new Queue<int>(faces);
+
+            while (pending.Count > 0)
+            {
+                foreach (int neighbour in meshFaces.Neighbours(pending.Dequeue()))
+                {
+                    if (!reached.Add(neighbour)) continue;
+
+                    pending.Enqueue(neighbour);
+                }
+            }
+
+            faces.Clear();
+            faces.AddRange(reached);
+            Changed();
+        }
+
         // Every face pointing roughly the way a selected one does, connected or not.
         // Picks out all the sides of a building, or every upward face on a terrain slab.
         public void SelectSimilarFacing(MeshFaces meshFaces, float maxAngle)

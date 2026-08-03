@@ -1,7 +1,7 @@
 {
   "name": "com.andreleandrodev.mesheshub",
   "displayName": "Meshes Hub",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "unity": "6000.3",
   "description": "Editor-only mesh workbench: combine selected meshes into one asset, strip vertices and faces you do not need, and lay out new UVs, without leaving Unity.",
   "author": {

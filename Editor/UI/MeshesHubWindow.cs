@@ -2278,12 +2278,21 @@ namespace MeshesHub.UI
                 menu.AddItem(new GUIContent("Invert Selection"), false,
                     () => Want(() => ApplySelectionAction(SelectionAction.INVERT)));
 
+                // Nothing to spread out from with an empty selection, and an item that would
+                // do nothing is better greyed than left to be pressed.
+                if (selection.IsEmpty)
+                    menu.AddDisabledItem(new GUIContent("Select Connected"));
+                else
+                    menu.AddItem(new GUIContent("Select Connected"), false,
+                        () => Want(() => ApplySelectionAction(SelectionAction.CONNECTED)));
+
                 return;
             }
 
             menu.AddDisabledItem(new GUIContent("Select All"));
             menu.AddDisabledItem(new GUIContent("Select None"));
             menu.AddDisabledItem(new GUIContent("Invert Selection"));
+            menu.AddDisabledItem(new GUIContent("Select Connected"));
         }
 
         // Both of these open the section rather than running anything. A decimation has a
@@ -2904,6 +2913,10 @@ namespace MeshesHub.UI
 
                 case SelectionAction.SIMILAR:
                     selection.SelectSimilarFacing(faces, selectionSettings.angle);
+                    break;
+
+                case SelectionAction.CONNECTED:
+                    selection.GrowConnected(faces);
                     break;
 
                 case SelectionAction.SUBMESH:

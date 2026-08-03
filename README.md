@@ -37,7 +37,7 @@ and paste:
 https://github.com/innocentmiau/MeshesHub.git
 ```
 
-Pin a version by appending a tag, for example `#v0.1.0`.
+Pin a version by appending a tag, for example `#v1.0.0`.
 
 Or add it to `Packages/manifest.json` directly:
 

@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-08-03
+
 ### Added
 
 - **Meshes Hub window** under **Tools > Meshes Hub**, dockable and holding its mesh
@@ -53,8 +55,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Quick actions on right click**, so the things reached for most are one click away
   rather than a trip through the window.
   - **In the view**: **Select Faces** turns picking on and off, and turning it off drops
-    the selection with it. **Select All**, **Select None** and **Invert Selection** below
-    it. **Unwrap UVs (Automatic)** runs the xatlas unwrap there and then and brings the UV
+    the selection with it. **Select All**, **Select None**, **Invert Selection** and
+    **Select Connected** below it. **Unwrap UVs (Automatic)** runs the xatlas unwrap there and then and brings the UV
     section up with the settings it used. **Decimate Mesh** and **Create Decimated Mesh**
     open the decimate section set up for one or the other. **Combine A New Mesh** opens the
     mesh picker, and what is picked lands in the combine list for confirmation as usual.
@@ -66,6 +68,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     **Create Decimated Mesh** and **Combine**, each opening the window with the mesh loaded
     and the right section up. Right clicking an FBX works, since the first mesh under it is
     taken rather than asking for the sub asset to be found first.
+- **Select Connected**, in the Select section and on the right click menu. Takes the whole
+  piece the selection is standing on, following every join however sharply the surface turns.
+  For a mesh made of several separate pieces this is how one of them is picked out from a
+  single click, which is what makes the new selection-scoped decimation usable on them.
+  Joins are counted by position rather than by vertex index, so a piece split at a UV seam is
+  still one piece, and two pieces that only touch without ever being joined stay apart.
 - **Decimate section.** Quadric error edge collapse: every edge is priced by how far the
   surface would move if its ends were merged, the cheapest goes first, so flat areas are
   spent before corners are.
@@ -381,3 +389,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   combine list, the Preview Look material slots, the submesh the UV pane was laid out
   against and the texture picked for its background. The **Save as** name follows the
   mesh as well, unless it was typed by hand, in which case it is left alone as before.
+
+[Unreleased]: https://github.com/innocentmiau/MeshesHub/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/innocentmiau/MeshesHub/releases/tag/v1.0.0

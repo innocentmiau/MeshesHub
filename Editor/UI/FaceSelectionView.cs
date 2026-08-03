@@ -7,7 +7,7 @@ namespace MeshesHub.UI
 {
     public enum SelectionAction
     {
-        NONE, ALL, CLEAR, INVERT, GROW, SIMILAR, SUBMESH
+        NONE, ALL, CLEAR, INVERT, GROW, SIMILAR, SUBMESH, CONNECTED
     }
 
     [Serializable]
@@ -84,6 +84,18 @@ namespace MeshesHub.UI
                             HubUi.GENTLE, EditorStyles.miniButton, BUTTON_HEIGHT))
                         action = SelectionAction.SIMILAR;
                 }
+
+                // On a line of its own rather than beside the other two, since it ignores the
+                // angle above and putting it under that slider with them would read as
+                // answering to it.
+                if (HubUi.Button(HubUi.Content("Select Connected",
+                        "Take the whole piece the selection is standing on, following every join however "
+                        + "sharply the surface turns. For a mesh made of several pieces this is how one of "
+                        + "them is picked out from a single click. Pieces that only touch, and were never "
+                        + "actually joined, stay apart.",
+                        Icons.First("Grid.BoxTool", "d_Grid.BoxTool", "PreMatCube")),
+                        HubUi.GENTLE, EditorStyles.miniButton, BUTTON_HEIGHT))
+                    action = SelectionAction.CONNECTED;
             }
 
             if (faces != null && faces.SubMeshCount > 1)
