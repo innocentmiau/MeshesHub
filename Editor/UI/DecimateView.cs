@@ -18,15 +18,36 @@ namespace MeshesHub.UI
         private const float BUTTON_HEIGHT = 20f;
         private const float RUN_BUTTON_HEIGHT = 26f;
         private const float PRESET_LABEL_WIDTH = 130f;
-        private const float PREVIEW_HEIGHT = 150f;
+        // The smallest the preview goes, and where it starts. Dragging the bar under it only
+        // ever makes it taller: the width is the width of the options pane, which has a
+        // divider of its own, so there is nothing here that should be setting it.
+        public const float PREVIEW_HEIGHT = 150f;
+
+        private const float PREVIEW_MAX_HEIGHT = 2000f;
+        private const float GRAB_BAR_HEIGHT = 7f;
+        private const float GRIP_LENGTH = 28f;
+
+        private static readonly Color GRAB_BAR_COLOUR = new Color(.1f, .1f, .11f, 1f);
+        private static readonly Color GRIP_COLOUR = new Color(1f, 1f, 1f, .16f);
 
         // showing is the toggle as it stood at the top of the pass, not as it stands now.
         // Pressing it changes whether there is a viewport in here at all, which is a whole
         // block of controls arriving or leaving, and the layout for the pass in flight was
         // worked out without them. So the toggle writes the setting and the next pass reads
         // it, the same way the toolbar toggles that add a section button do.
+        // The same picture the section's own button wears, so the button that does the work
+        // and the button that opened the section read as the one thing, the way the trash can
+        // is shared by everything in Removal that takes geometry away.
+        //
+        // Asked for by type, never by name: an icon name is not API and comes and goes
+        // between versions, and this one was guessed at by name first and came back null,
+        // which puts a button with no picture on it in a row of buttons that all have one.
+        private static Texture Simplified()
+            => Icons.OfType(typeof(LODGroup)) ?? Icons.First("PreMatCube", "MeshFilter Icon");
+
         public static DecimateAction Draw(DecimateSettings settings, int faceCount, int pointCount,
-            bool showing, ResultPreview preview, Mesh result, string note, ref bool wantsRepaint)
+            bool showing, ResultPreview preview, Mesh result, string note, ref float previewHeight,
+            ref bool wantsRepaint)
         {
             DrawTarget(settings, faceCount, pointCount);
 
@@ -37,7 +58,7 @@ namespace MeshesHub.UI
             DrawPreset(settings);
 
             EditorGUILayout.Space(4f);
-            wantsRepaint |= DrawPreview(settings, showing, preview, result, note);
+            wantsRepaint |= DrawPreview(settings, showing, preview, result, note, ref previewHeight);
 
             EditorGUILayout.Space(4f);
             DrawWarnings(settings, faceCount, pointCount);
@@ -46,7 +67,7 @@ namespace MeshesHub.UI
         }
 
         private static bool DrawPreview(DecimateSettings settings, bool showing, ResultPreview preview,
-            Mesh result, string note)
+            Mesh result, string note, ref float previewHeight)
         {
             settings.previewResult = EditorGUILayout.Toggle(
                 new GUIContent("Preview Result", "A small view of what would come out, kept up to date as the "
@@ -56,7 +77,8 @@ namespace MeshesHub.UI
 
             if (!showing) return false;
 
-            Rect area = GUILayoutUtility.GetRect(0f, PREVIEW_HEIGHT, GUILayout.ExpandWidth(true));
+            Rect area = GUILayoutUtility.GetRect(0f, Mathf.Max(previewHeight, PREVIEW_HEIGHT),
+                GUILayout.ExpandWidth(true));
 
             // Drawn on every pass, layout included, even though the rect on that one is the
             // (0,0,1,1) placeholder and there is nothing to see. Skipping it there would hand
@@ -65,6 +87,8 @@ namespace MeshesHub.UI
             // some passes and not others, which is the one thing this pane must never do.
             bool turned = preview.Draw(area, result, note);
 
+            turned |= DrawGrabBar(ref previewHeight);
+
             // The reason there is no picture is already written across the empty pane above,
             // so this says nothing rather than saying it twice. An empty row costs a line and
             // keeps the number of controls in here the same either way.
@@ -72,6 +96,67 @@ namespace MeshesHub.UI
                 EditorStyles.centeredGreyMiniLabel);
 
             return turned;
+        }
+
+        // A strip under the preview that drags its height about. Height only: the width is
+        // whatever the options pane is wide, and that already has a divider of its own, so a
+        // second way to set it here would be two controls arguing over the same number.
+        //
+        // The height is used by the layout pass that comes after the drag rather than this
+        // one. A rect handed out by GUILayout was decided on the last layout pass and cannot
+        // be talked out of it partway through, so the picture follows the bar by a frame,
+        // which at the rate a drag repaints is not something that can be seen.
+        private static bool DrawGrabBar(ref float previewHeight)
+        {
+            Rect bar = GUILayoutUtility.GetRect(0f, GRAB_BAR_HEIGHT, GUILayout.ExpandWidth(true));
+
+            EditorGUI.DrawRect(bar, GRAB_BAR_COLOUR);
+            EditorGUIUtility.AddCursorRect(bar, MouseCursor.ResizeVertical);
+
+            // The same short lighter bar the divider between the panes wears, so the two read
+            // as the same kind of thing to take hold of.
+            if (Event.current.type == EventType.Repaint)
+            {
+                EditorGUI.DrawRect(new Rect(bar.center.x - GRIP_LENGTH * .5f, bar.y + 1f,
+                    GRIP_LENGTH, Mathf.Max(bar.height - 2f, 1f)), GRIP_COLOUR);
+            }
+
+            // Handed out on every pass whatever the rect came to, since a control id that
+            // comes and goes takes every id handed out after it with it.
+            int control = GUIUtility.GetControlID(FocusType.Passive, bar);
+            Event current = Event.current;
+
+            switch (current.GetTypeForControl(control))
+            {
+                case EventType.MouseDown:
+                    if (current.button != 0 || !bar.Contains(current.mousePosition)) break;
+
+                    GUIUtility.hotControl = control;
+                    current.Use();
+                    return true;
+
+                case EventType.MouseDrag:
+                    if (GUIUtility.hotControl != control) break;
+
+                    // By how far the mouse moved rather than where it is. The bar moves down
+                    // as the preview grows, so the two stay under one another however far the
+                    // drag goes, and a drag that runs into the floor or the ceiling does not
+                    // silently bank up distance to be given back on the way out.
+                    previewHeight = Mathf.Clamp(Mathf.Max(previewHeight, PREVIEW_HEIGHT) + current.delta.y,
+                        PREVIEW_HEIGHT, PREVIEW_MAX_HEIGHT);
+
+                    current.Use();
+                    return true;
+
+                case EventType.MouseUp:
+                    if (GUIUtility.hotControl != control) break;
+
+                    GUIUtility.hotControl = 0;
+                    current.Use();
+                    return true;
+            }
+
+            return false;
         }
 
         private static void DrawTarget(DecimateSettings settings, int faceCount, int pointCount)
@@ -146,7 +231,7 @@ namespace MeshesHub.UI
                     GUILayout.Width(PRESET_LABEL_WIDTH));
 
                 if (HubUi.Button(HubUi.Content("Set Up For A Collider", null,
-                        Icons.First("EditCollider", "d_EditCollider", "MeshCollider Icon")),
+                        Icons.First("EditCollider", "MeshCollider Icon")),
                         HubUi.GENTLE, EditorStyles.miniButton, BUTTON_HEIGHT))
                     settings.ForCollider();
             }
@@ -209,7 +294,7 @@ namespace MeshesHub.UI
             using (new EditorGUI.DisabledScope(!anything))
             {
                 if (HubUi.Button(HubUi.Content(settings.ToNewSession ? "Create Decimated Mesh" : "Decimate Mesh",
-                        Icons.First("Mesh Icon", "d_Mesh Icon", "MeshFilter Icon")),
+                        Simplified()),
                         settings.ToNewSession ? HubUi.PRIMARY : HubUi.DESTRUCTIVE, RUN_BUTTON_HEIGHT))
                     return DecimateAction.DECIMATE;
             }

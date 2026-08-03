@@ -91,6 +91,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     as the window having locked up; the decimation itself has no such limit. Turning it
     round with the mouse, the light direction and the zoom all stay where you put them as
     the mesh underneath is rebuilt, so an angle worth studying survives changing a number.
+    A bar under it drags its **height** up and down, for when the options are round beside
+    the mesh and there is a screen of room going spare. Height only: the width is whatever
+    the options pane is wide, and that already has a divider of its own. It is kept with
+    the rest of the window's shape rather than with the decimate settings, so opening a
+    different mesh does not put it back.
   - **Result** chooses between decimating the mesh that is open and starting on the
     decimated copy under a name of its own, `_Decimated` or `_Collider`. Either way it is
     an edit like any other: Undo steps back over it, Revert throws it away, and the source

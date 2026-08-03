@@ -113,6 +113,13 @@ one rebuild rather than one per mouse event, and on a mesh over 60,000 triangles
 it is not going to try rather than locking the window up for a few seconds every time you
 nudge something. That limit is on the picture only, never on the decimation itself.
 
+**Drag the bar under the preview to make it taller.** With the options round beside the mesh
+on a wide window there is usually a screen of room going spare below them, and a bigger
+picture is the difference between seeing that a shape has lost something and not. Only the
+height is yours to set: the width is whatever the options pane is wide, and the divider
+between the two panes already sets that. How tall you leave it is remembered with the rest of
+the window's shape, so opening a different mesh does not put it back.
+
 **Result** decides whether the mesh that is open is the one that gets simpler, or whether the
 decimated copy takes over under a name of its own, `_Decimated` or `_Collider`, ready to save
 alongside the original. Either way it is an edit like any other: **Ctrl+Z** steps back over

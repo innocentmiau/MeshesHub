@@ -123,7 +123,7 @@ namespace MeshesHub.UI
                 if (GUILayout.Button(HubUi.Content("Add a prefab",
                         "Every mesh inside the prefab, each one placed where it sits in the prefab. This is "
                         + "the way to take something built out of parts and get one mesh shaped like it.",
-                        Icons.First("Prefab Icon", "d_Prefab Icon", "PrefabNormal Icon")),
+                        Icons.OfType(typeof(GameObject)) ?? Icons.First("Prefab Icon", "PrefabNormal Icon")),
                         GUILayout.Height(PICK_BUTTON_HEIGHT)))
                     action = CombineAction.PICK_PREFAB;
             }
@@ -138,7 +138,7 @@ namespace MeshesHub.UI
                         selected.Length > 0 ? $"Add the {selected.Length} selected in the scene" : "Add the scene selection",
                         "Takes what is selected in the Hierarchy, keeping every piece where it stands in "
                         + "relation to the others. Nothing in the scene is changed.",
-                        Icons.First("UnityEditor.SceneHierarchyWindow", "d_UnityEditor.SceneHierarchyWindow", "GameObject Icon")),
+                        Icons.First("UnityEditor.SceneHierarchyWindow") ?? Icons.OfType(typeof(GameObject))),
                         GUILayout.Height(PICK_BUTTON_HEIGHT)))
                 {
                     // Queued rather than added here, for the same reason a drop is: this is

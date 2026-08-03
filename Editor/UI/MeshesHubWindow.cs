@@ -164,6 +164,12 @@ namespace MeshesHub.UI
         [SerializeField] private Section openSection = Section.SELECTION;
         [SerializeField] private Vector2 panelScroll;
 
+        // How tall the picture in the decimate section is. Kept here with the other things
+        // about the shape of the window rather than in DecimateSettings, and so deliberately
+        // outside what opening a mesh resets: how big you like that pane is about the window
+        // and the screen it is on, not about the mesh in front of it.
+        [SerializeField] private float decimatePreviewHeight = DecimateView.PREVIEW_HEIGHT;
+
         // None of these survive a reload, so they are rebuilt on demand.
         private MeshViewport _viewport;
         private TransformOverlay _transformOverlay;
@@ -1619,9 +1625,12 @@ namespace MeshesHub.UI
                 Section.TRANSFORM => Icons.OfType(typeof(Transform)) ?? Icons.Named("MoveTool"),
                 Section.REMOVAL => Icons.First("TreeEditor.Trash", "Toolbar Minus"),
 
-                // The LOD group's own icon, which is the one thing in the editor that
-                // already means "the same shape with less in it".
-                Section.DECIMATE => Icons.First("LODGroup Icon", "d_LODGroup Icon", "Mesh Icon"),
+                // The LOD Group's own icon, which is the one thing in the editor that already
+                // means "the same shape with less in it". Asked for by type rather than by
+                // name, the same way Transform is above: the name was guessed at and did not
+                // exist, which is a blank button rather than an error, and a blank button in
+                // a row of pictures is the one that looks broken.
+                Section.DECIMATE => Icons.OfType(typeof(LODGroup)) ?? Icons.First("PreMatCube", "MeshFilter Icon"),
                 Section.UV => Icons.OfType(typeof(Texture2D)),
                 Section.UV_EDITOR => Icons.First("RectTool", "Grid.Default", "EditCollider"),
 
@@ -1833,7 +1842,8 @@ namespace MeshesHub.UI
             bool turned = false;
 
             DecimateAction action = DecimateView.Draw(decimateSettings, Faces().FaceCount, PointCount(),
-                _previewSection, PreviewPane(), _resultPreview, _previewNote, ref turned);
+                _previewSection, PreviewPane(), _resultPreview, _previewNote,
+                ref decimatePreviewHeight, ref turned);
 
             // The preview pane cannot ask for a repaint itself, so a drag inside it would
             // turn the mesh once and then stop.
