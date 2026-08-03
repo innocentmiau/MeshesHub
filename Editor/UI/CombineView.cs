@@ -7,7 +7,7 @@ namespace MeshesHub.UI
 {
     public enum CombineAction
     {
-        NONE, COMBINE, CLEAR, CHANGED, PICK
+        NONE, COMBINE, CLEAR, CHANGED, PICK, PICK_PREFAB
     }
 
     // The combine section: the meshes going in, and the button that takes them. It reads
@@ -34,7 +34,7 @@ namespace MeshesHub.UI
             CombineAction action = TakeDropped(settings);
 
             DrawDropZone(sessionOpen);
-            action = Whichever(action, DrawPickButton(sessionOpen));
+            action = Whichever(action, DrawPickButtons(sessionOpen));
             DrawList(settings);
 
             if (settings.MeshCount == 0)
@@ -67,8 +67,9 @@ namespace MeshesHub.UI
             if (_dropped.Count == 0) return CombineAction.NONE;
             if (Event.current.type != EventType.Layout) return CombineAction.NONE;
 
-            foreach (Object dropped in _dropped)
-                settings.AddFrom(dropped);
+            // The whole batch at once, so several things dragged out of the Hierarchy keep
+            // where they were in relation to each other.
+            settings.AddAll(_dropped);
 
             _dropped.Clear();
             return CombineAction.CHANGED;
@@ -79,7 +80,9 @@ namespace MeshesHub.UI
         private static void DrawDropZone(bool sessionOpen)
         {
             Rect area = GUILayoutUtility.GetRect(0f, DROP_HEIGHT, GUILayout.ExpandWidth(true));
-            GUI.Box(area, sessionOpen ? "Drop meshes or models here to add them" : "Drop meshes or models here",
+            GUI.Box(area, sessionOpen
+                ? "Drop meshes, prefabs or scene objects here to add them"
+                : "Drop meshes, prefabs or scene objects here",
                 EditorStyles.helpBox);
 
             Event current = Event.current;
@@ -99,18 +102,53 @@ namespace MeshesHub.UI
             current.Use();
         }
 
-        // The other way in, for when you know the mesh by name and not by where it lives.
-        // Same picker the toolbar opens, listing every mesh in the project and nothing else,
-        // including the ones tucked inside imported models.
-        private static CombineAction DrawPickButton(bool sessionOpen)
+        // The other ways in, for when you know the thing by name and not by where it lives.
+        // Three buttons whatever the state, since one that came and went would change how
+        // many controls the section has partway through a pass.
+        private static CombineAction DrawPickButtons(bool sessionOpen)
         {
-            if (!GUILayout.Button(HubUi.Content(sessionOpen ? "Pick a mesh to add" : "Add a mesh",
-                    "Pick from every mesh in the project, without going and finding the file first",
-                    Icons.OfType(typeof(Mesh))),
-                    GUILayout.Height(PICK_BUTTON_HEIGHT)))
-                return CombineAction.NONE;
+            CombineAction action = CombineAction.NONE;
+            GameObject[] selected = Selection.gameObjects;
 
-            return CombineAction.PICK;
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (GUILayout.Button(HubUi.Content(sessionOpen ? "Pick a mesh" : "Add a mesh",
+                        "Pick from every mesh in the project, without going and finding the file first",
+                        Icons.OfType(typeof(Mesh))),
+                        GUILayout.Height(PICK_BUTTON_HEIGHT)))
+                    action = CombineAction.PICK;
+
+                HubUi.Gap();
+
+                if (GUILayout.Button(HubUi.Content("Add a prefab",
+                        "Every mesh inside the prefab, each one placed where it sits in the prefab. This is "
+                        + "the way to take something built out of parts and get one mesh shaped like it.",
+                        Icons.First("Prefab Icon", "d_Prefab Icon", "PrefabNormal Icon")),
+                        GUILayout.Height(PICK_BUTTON_HEIGHT)))
+                    action = CombineAction.PICK_PREFAB;
+            }
+
+            // Reading the Hierarchy selection rather than opening a picker, because a picker
+            // takes one thing and the whole point of this one is taking several: pieces stood
+            // up next to each other in the scene, joined as they look there. The scene itself
+            // is only read, never touched.
+            using (new EditorGUI.DisabledScope(selected.Length == 0))
+            {
+                if (GUILayout.Button(HubUi.Content(
+                        selected.Length > 0 ? $"Add the {selected.Length} selected in the scene" : "Add the scene selection",
+                        "Takes what is selected in the Hierarchy, keeping every piece where it stands in "
+                        + "relation to the others. Nothing in the scene is changed.",
+                        Icons.First("UnityEditor.SceneHierarchyWindow", "d_UnityEditor.SceneHierarchyWindow", "GameObject Icon")),
+                        GUILayout.Height(PICK_BUTTON_HEIGHT)))
+                {
+                    // Queued rather than added here, for the same reason a drop is: this is
+                    // a mouse event, and the layout for it has already counted the rows.
+                    foreach (GameObject each in selected)
+                        _dropped.Add(each);
+                }
+            }
+
+            return action;
         }
 
         private static void DrawList(CombineSettings settings)
@@ -123,7 +161,15 @@ namespace MeshesHub.UI
 
                 using (new EditorGUILayout.HorizontalScope())
                 {
-                    EditorGUILayout.LabelField($"{at + 1}", EditorStyles.miniLabel, GUILayout.Width(NUMBER_WIDTH));
+                    // Where it came from rather than which number it is, once there is
+                    // something better to say than a number. Twelve rows all reading "Mesh"
+                    // is what a prefab of twelve parts looks like otherwise.
+                    EditorGUILayout.LabelField(
+                        new GUIContent($"{at + 1}", string.IsNullOrEmpty(entry.sourceName)
+                            ? "Added on its own"
+                            : $"From {entry.sourceName}"),
+                        EditorStyles.miniLabel, GUILayout.Width(NUMBER_WIDTH));
+
                     entry.mesh = EditorGUILayout.ObjectField(entry.mesh, typeof(Mesh), false) as Mesh;
 
                     if (GUILayout.Button(new GUIContent("x", "Take this one out of the list"),
@@ -153,7 +199,8 @@ namespace MeshesHub.UI
                 new GUIContent("Place Each", "A mesh asset has no transform of its own, so without this they "
                     + "all go in exactly where they were authored. That is what you want for a model that "
                     + "arrived split into pieces sharing one origin, and not what you want for pieces "
-                    + "authored apart from each other."),
+                    + "authored apart from each other. Anything added from a prefab or from the scene turns "
+                    + "this on, since where those pieces sit is the whole reason for taking them that way."),
                 settings.place);
 
             // Neither of the two below is the list's to decide once there is a mesh open.
@@ -186,6 +233,11 @@ namespace MeshesHub.UI
                 settings.pivot);
         }
 
+        // One label and one box, always, however many things there are to say. Every toggle
+        // this reads is drawn above it, so pressing one changes the answer partway through a
+        // pass whose layout has already counted the rows, and a box that appears in that pass
+        // is a control the layout never allowed for. What is said changes; how many controls
+        // say it does not.
         private static void DrawWarnings(CombineSettings settings, bool sessionOpen)
         {
             int subMeshes = sessionOpen ? settings.OwnSubMeshCount : settings.SubMeshCount;
@@ -195,25 +247,46 @@ namespace MeshesHub.UI
                 : $"{settings.MeshCount} meshes in, {subMeshes} submeshes out.",
                 EditorStyles.wordWrappedMiniLabel);
 
-            if (subMeshes > 1)
-            {
-                EditorGUILayout.LabelField(
-                    "One submesh is still one draw call each. Combining saves the object count and lets the "
-                    + "hidden faces between the pieces be taken out, but sharing one material takes an atlas, "
-                    + "which this does not do yet.", EditorStyles.wordWrappedMiniLabel);
-            }
+            List<string> warnings = new List<string>();
 
             if (MeshCombiner.AnyBlendShapes(settings))
-                EditorGUILayout.HelpBox("Blend shapes do not survive a combine.", MessageType.Warning);
+                warnings.Add("Blend shapes do not survive a combine.");
 
             if (settings.AnyMirrored)
-                EditorGUILayout.HelpBox("A negative scale turns those faces inside out.", MessageType.Warning);
+                warnings.Add("A negative scale turns those faces inside out.");
 
+            if (settings.AnySheared)
+            {
+                warnings.Add("Something in there is nested under a rotated parent with an uneven scale on it, "
+                    + "which no position, rotation and scale can describe. Those pieces are placed as close as "
+                    + "the three of them get.");
+            }
+
+            if (warnings.Count > 0)
+            {
+                EditorGUILayout.HelpBox(string.Join("\n\n", warnings), MessageType.Warning);
+                return;
+            }
+
+            EditorGUILayout.HelpBox(Note(subMeshes, sessionOpen), MessageType.Info);
+        }
+
+        private static string Note(int subMeshes, bool sessionOpen)
+        {
             if (sessionOpen)
             {
-                EditorGUILayout.HelpBox("These go into the mesh that is open, as an edit like any other: "
-                    + "Undo takes them back out and Revert undoes the lot.", MessageType.Info);
+                return "These go into the mesh that is open, as an edit like any other: Undo takes them back "
+                    + "out and Revert undoes the lot.";
             }
+
+            if (subMeshes > 1)
+            {
+                return "One submesh is still one draw call each. Combining saves the object count and lets the "
+                    + "hidden faces between the pieces be taken out, but sharing one material takes an atlas, "
+                    + "which this does not do yet.";
+            }
+
+            return "One mesh, one submesh, one draw call. Nothing reaches disk until Save.";
         }
 
         private static CombineAction DrawButtons(bool sessionOpen)

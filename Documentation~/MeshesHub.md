@@ -28,7 +28,7 @@ its own split, so switching between them does not lose where you had it.
 ### The options
 
 Along the bottom of the options pane is a **row of buttons, one per section**: Select,
-Transform, Remove, UV, UV Editor, Combine and Look. **Pressing one opens it above the row,
+Transform, Remove, Decimate, UV, UV Editor, Combine and Look. **Pressing one opens it above the row,
 and only one is ever open**, so the pane is what you asked for rather than a column of
 headings to scroll past. Pressing the open one again closes it, and the pane shrinks to just
 the row of buttons, handing the room back to the mesh.
@@ -64,6 +64,59 @@ UI Scaling**. Everything here is measured in points and has always followed it.
 coming back to it finds it as you left it. **Opening a different mesh resets all of them**,
 since a number set for the mesh before is never a description of this one. Combining, and
 adding to the mesh that is open, leave them alone: those carry on working the same session.
+
+### Right click for the things you do most
+
+**Right clicking the mesh view** opens the quick actions. **Select Faces** turns face picking
+on, and choosing it again turns it off and drops the selection with it. **Select All**,
+**Select None** and **Invert Selection** sit under it. **Unwrap UVs (Automatic)** runs the
+unwrap straight away and brings the UV section up so the margins and the channel it used are
+there to change. **Decimate Mesh** and **Create Decimated Mesh** open the decimate section set
+up for one or the other rather than running anything, since a target wants looking at first.
+**Combine A New Mesh** opens the mesh picker and drops what you pick into the combine list.
+Below all of them is the material list, which is what this menu used to be.
+
+A right drag still turns the mesh. The menu only opens on a click that did not move.
+
+**Right clicking a mesh in the Project, or an object in the Hierarchy**, has a **Meshes Hub**
+submenu with **Open Mesh**, **Decimate Mesh**, **Create Decimated Mesh** and **Combine**. Each
+opens the window with the mesh already loaded and the right section up. Right clicking an FBX
+works as well as right clicking a mesh: the first mesh under it is the one taken, so there is
+no need to unfold the model and find the sub asset.
+
+### Making a mesh simpler
+
+The **Decimate** section takes triangles out while keeping the shape. It prices every edge by
+how far the surface would move if its two ends were merged, then spends the cheapest first, so
+a flat panel is simplified long before a corner is touched.
+
+Aim at a **percentage of the triangles**, an exact **triangle count**, or a **vertex budget**.
+**Set Up For A Collider** sets the whole thing up in one press for a convex `MeshCollider`:
+255 vertices, which is as many as PhysX will cook a convex hull out of before it starts
+dropping the rest, material seams let go, and every UV dropped.
+
+**Hold The Outline** and **Hold Material Seams** stop the open edges of the mesh and the lines
+between materials being dragged about while the middle of it simplifies. Both are worth
+leaving on for anything that will be seen; an outline that crawls inwards is the most visible
+thing a decimator can do.
+
+**Drop UVs And Normals** leaves one vertex per position and nothing else on it. This is what
+makes a vertex budget mean what it says: with UVs kept, a seam is one position wearing two
+sets of them, so the mesh comes out with more vertices than you asked for. It takes the
+skinning and the blend shapes with it, which is right for a collider and wrong for anything
+you can see.
+
+**Preview Result** puts a small viewport in the section showing what you would get, with the
+counts it actually came to underneath. Drag inside it to turn it around. It rebuilds only once
+the numbers above it have stopped moving, so dragging a slider from one end to the other costs
+one rebuild rather than one per mouse event, and on a mesh over 60,000 triangles it tells you
+it is not going to try rather than locking the window up for a few seconds every time you
+nudge something. That limit is on the picture only, never on the decimation itself.
+
+**Result** decides whether the mesh that is open is the one that gets simpler, or whether the
+decimated copy takes over under a name of its own, `_Decimated` or `_Collider`, ready to save
+alongside the original. Either way it is an edit like any other: **Ctrl+Z** steps back over
+it, **Revert** throws it away, and the file you opened is never written to.
 
 ### Finding your way back
 

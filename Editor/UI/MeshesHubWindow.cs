@@ -18,9 +18,13 @@ namespace MeshesHub.UI
 
     // What the options pane is showing. One at a time, and NONE when the open one has been
     // pressed again, which leaves nothing but the row of buttons.
+    // Added to at the end, never in the middle. The open one is serialized on the window as
+    // the number behind the name, so slotting a new value in among them would have every
+    // window that was already open come back showing a different section than it was left on.
+    // Which order the buttons come in is VisibleSections, not this.
     public enum Section
     {
-        NONE, SELECTION, TRANSFORM, REMOVAL, UV, UV_EDITOR, COMBINE, LOOK, SETTINGS
+        NONE, SELECTION, TRANSFORM, REMOVAL, UV, UV_EDITOR, COMBINE, LOOK, SETTINGS, DECIMATE
     }
 
     // Dockable workbench window. The mesh being worked on is serialized on the window
@@ -75,6 +79,11 @@ namespace MeshesHub.UI
         private const double PROGRESS_DELAY = .35d;
         private const double PROGRESS_INTERVAL = .08d;
 
+        // How long the decimate numbers have to stand still before the preview is built from
+        // them, and how big a mesh it will do that for without being asked.
+        private const double PREVIEW_SETTLE = .25d;
+        private const int PREVIEW_FACE_LIMIT = 60000;
+
         // Null for a session that came out of a combine, which has no source asset behind
         // it at all. The combine recipe stands in for one: see CombineSettings.
         [SerializeField] private Mesh mesh;
@@ -108,6 +117,7 @@ namespace MeshesHub.UI
         [SerializeField] private FaceSelection selection = new FaceSelection();
         [SerializeField] private SelectionToolSettings selectionSettings = new SelectionToolSettings();
         [SerializeField] private RemovalSettings removalSettings = new RemovalSettings();
+        [SerializeField] private DecimateSettings decimateSettings = new DecimateSettings();
         [SerializeField] private TransformSettings transformSettings = new TransformSettings();
         // What goes into the mesh next, and nothing else. It is emptied the moment it has
         // been used and again whenever a mesh is opened, so it never turns into a list of
@@ -205,6 +215,28 @@ namespace MeshesHub.UI
         private string _stats = "";
         private MeshFaces _statsFor;
 
+        // How many distinct positions the mesh has, which is not its vertex count and is what
+        // a decimation budget is counted in. Kept the same way the stats line is, since the
+        // panel asks on every repaint and working it out reads every vertex of the mesh.
+        private int _points;
+        private MeshFaces _pointsFor;
+
+        // The picture of what a decimation would give, and what it was built from. None of it
+        // survives a reload, which is right: it is a copy of a copy and is worth nothing once
+        // the working mesh it was taken off has gone.
+        private ResultPreview _previewPane;
+        private Mesh _resultPreview;
+        private string _previewNote = "";
+        private DecimateSettings _previewBuilt;
+        private DecimateSettings _previewWanted;
+        private int _previewBuiltFor;
+        private double _previewSettleAt;
+
+        // Whether the decimate section has a viewport in it, read once at the top of the pass
+        // for the same reason the Look and UV Editor buttons are: it decides how many
+        // controls that section has, and that cannot change halfway through drawing it.
+        private bool _previewSection;
+
         // What each section came to the last time it was drawn, so the pane can be sized to
         // the one that is open. Minus one for a section that has not been drawn since the
         // window was built, which is asking for the most it is allowed rather than nothing.
@@ -219,6 +251,11 @@ namespace MeshesHub.UI
         private int _facesBuiltFor;
         private int _meshPickerId;
         private int _combinePickerId;
+        private int _prefabPickerId;
+
+        // A picker asked for from somewhere that cannot open one, which means the quick
+        // actions menu. Raised on the next pass instead: see TakeWantedPicker.
+        private Picker? _wantedPicker;
 
         // Set when the picker says it was cancelled, since it sends that ahead of the close
         // it always sends, and the close on its own says nothing about which it was.
@@ -226,7 +263,9 @@ namespace MeshesHub.UI
         private int _splitterControl;
 
         [MenuItem("Tools/Meshes Hub")]
-        private static void Open()
+        private static void Open() => OpenWindow();
+
+        public static MeshesHubWindow OpenWindow()
         {
             MeshesHubWindow window = GetWindow<MeshesHubWindow>("Meshes Hub");
 
@@ -234,19 +273,104 @@ namespace MeshesHub.UI
             // than it did, and the options are no longer a fixed slab at the bottom that
             // the window had to be tall enough to hold.
             window.minSize = new Vector2(470f, 380f);
+
+            return window;
+        }
+
+        // The way in from Unity's own right click menus. Everything here runs from a menu
+        // item, which is outside any GUI pass, so a dialog is safe and a picker would not be.
+        public static void OpenForDecimate(Mesh picked, DecimateInto into)
+        {
+            MeshesHubWindow window = OpenWindow();
+
+            if (!window.OpenIfWanted(picked)) return;
+
+            // After the open and not before it. Opening a mesh replaces every settings object
+            // in the window with a fresh one, so anything set first is thrown away.
+            window.decimateSettings.into = into;
+            window._wantedSection = Section.DECIMATE;
+            window.Repaint();
+        }
+
+        public static void OpenMeshFromMenu(Mesh picked)
+        {
+            MeshesHubWindow window = OpenWindow();
+
+            window.OpenIfWanted(picked);
+            window.Repaint();
+        }
+
+        // Nothing is opened here, since a combine is a list of things to put together rather
+        // than one mesh to work on. With a session already up this reads as adding to it,
+        // which is what the combine panel means with a mesh open.
+        public static void OpenForCombine(UnityEngine.Object[] picked)
+        {
+            MeshesHubWindow window = OpenWindow();
+
+            // Emptied first so that a menu item which fires twice over for a multiple
+            // selection, which is a thing Unity's GameObject menu does, leaves the list
+            // holding what was picked rather than two of everything.
+            CombineView.ClearQueue();
+
+            foreach (UnityEngine.Object each in picked)
+                CombineView.Queue(each);
+
+            // With nothing open there is no options pane to hold a section, so the combine
+            // list is the whole window instead. That is the same screen the empty state's
+            // Combine Several button leads to.
+            if (!window.HasSession)
+                window.combining = true;
+
+            window._wantedSection = Section.COMBINE;
+            window.Repaint();
+        }
+
+        // True once the mesh asked for is the one in the window. Opening the one that is
+        // already open would otherwise ask whether to throw away the session it is about to
+        // put straight back.
+        private bool OpenIfWanted(Mesh picked)
+        {
+            if (!picked) return false;
+            if (mesh == picked) return true;
+
+            ConfirmOpen(picked);
+
+            return mesh == picked;
         }
 
         private void OnEnable()
         {
-            // Hovering a face under the cursor needs the move events, which a window
-            // does not get asked about unless it says so.
-            wantsMouseMove = true;
+            wantsMouseMove = WantsTheCursor;
         }
+
+        // Whether anything here follows the cursor between clicks. Exactly three things do,
+        // and every one of them is behind a toggle: hovering a face needs picking to be on,
+        // the handles light up under the cursor only while they are out, and the UV pane
+        // hovers only while it is open.
+        //
+        // This was on all the time, and that is expensive in a way that does not look like
+        // it. A window asking for mouse moves is sent one for every pixel the cursor travels,
+        // and being sent an event means running the whole of OnGUI: a layout pass over every
+        // control in the options pane, the faces, the stats line, the pivot, the lot, all to
+        // reach three handlers that turn round and do nothing. It is worst where it is least
+        // expected, which is with a menu open over the window: the menu is a window of its
+        // own and ours is not even in front, but every flick of the mouse across it was
+        // laying this one out again behind it, and the highlight in the menu ends up
+        // competing with that for the same loop. It reads as the menu being slow.
+        private bool WantsTheCursor => selectionSettings.selecting || transforming || uvEditing;
 
         private void OnDisable()
         {
             _viewport?.Dispose();
             _viewport = null;
+
+            // Holds a PreviewRenderUtility of its own, and the mesh in front of it is a copy
+            // nothing else knows about, so both go here rather than waiting for a close.
+            _previewPane?.Dispose();
+            _previewPane = null;
+            DiscardResultPreview();
+            _previewBuilt = null;
+            _previewWanted = null;
 
             // The working copy does not survive a reload either, so the copies behind
             // the history would be meshes nothing can ever be put back onto.
@@ -272,10 +396,17 @@ namespace MeshesHub.UI
             // section buttons there are cannot change that count partway through a pass.
             _lookSection = previewLook;
             _uvEditorSection = uvEditing;
+            _previewSection = decimateSettings.previewResult;
+
+            // Kept up to date here rather than at every place one of those three toggles can
+            // be changed, since they are reachable from the toolbar, the sections, the quick
+            // actions menu and three keyboard shortcuts.
+            wantsMouseMove = WantsTheCursor;
 
             TakeWantedMode();
             TakeWantedSection();
             TakeWantedSplit();
+            TakeWantedPicker();
             HandleObjectPicker();
             HandleUndoShortcut();
 
@@ -452,10 +583,21 @@ namespace MeshesHub.UI
             }
 
             selection.Restore(step.SelectionOrEmpty);
+
+            // Against the mesh that is actually there, which is not always the one the step
+            // was recorded on. A step that carries no mesh only puts the selection back, so
+            // one recorded before something took faces out is holding numbers that ran off
+            // the end of the mesh they land on, and nothing else in the pass checks: Faces
+            // prunes only when it rebuilds, and with no mesh restored it has no reason to.
+            // Everything reading a face number then reads off the end of an array, which is
+            // a repaint that throws, which is a window that draws nothing at all.
+            selection.Prune(Faces().FaceCount);
+
             modified = step.Modified;
 
-            _recordedSelection = step.SelectionOrEmpty;
-            _recordedVersion = selection.Version;
+            // After the prune, or the record would be of a selection that was cut down a
+            // moment ago and the watcher would take the difference for a fresh change.
+            RememberSelection();
 
             Repaint();
         }
@@ -1215,6 +1357,10 @@ namespace MeshesHub.UI
                     DrawRemovalSection();
                     break;
 
+                case Section.DECIMATE:
+                    DrawDecimateSection();
+                    break;
+
                 case Section.UV:
                     DrawUvSection();
                     break;
@@ -1318,6 +1464,7 @@ namespace MeshesHub.UI
             _visibleSections.Add(Section.SELECTION);
             _visibleSections.Add(Section.TRANSFORM);
             _visibleSections.Add(Section.REMOVAL);
+            _visibleSections.Add(Section.DECIMATE);
             _visibleSections.Add(Section.UV);
 
             if (_uvEditorSection)
@@ -1419,6 +1566,7 @@ namespace MeshesHub.UI
                 Section.SELECTION => new Color(.35f, .62f, .92f),
                 Section.TRANSFORM => new Color(.95f, .70f, .25f),
                 Section.REMOVAL => new Color(.90f, .35f, .35f),
+                Section.DECIMATE => new Color(.95f, .55f, .30f),
                 Section.UV => new Color(.30f, .78f, .70f),
                 Section.UV_EDITOR => new Color(.45f, .85f, .55f),
                 Section.COMBINE => new Color(.60f, .55f, .95f),
@@ -1470,6 +1618,10 @@ namespace MeshesHub.UI
                 // the top of every Inspector, so it is the one an eye already knows.
                 Section.TRANSFORM => Icons.OfType(typeof(Transform)) ?? Icons.Named("MoveTool"),
                 Section.REMOVAL => Icons.First("TreeEditor.Trash", "Toolbar Minus"),
+
+                // The LOD group's own icon, which is the one thing in the editor that
+                // already means "the same shape with less in it".
+                Section.DECIMATE => Icons.First("LODGroup Icon", "d_LODGroup Icon", "Mesh Icon"),
                 Section.UV => Icons.OfType(typeof(Texture2D)),
                 Section.UV_EDITOR => Icons.First("RectTool", "Grid.Default", "EditCollider"),
 
@@ -1487,6 +1639,7 @@ namespace MeshesHub.UI
                 Section.SELECTION => "Select",
                 Section.TRANSFORM => "Transform",
                 Section.REMOVAL => "Remove",
+                Section.DECIMATE => "Decimate",
                 Section.UV => "UV",
                 Section.UV_EDITOR => "UV Editor",
                 Section.COMBINE => "Combine",
@@ -1500,6 +1653,7 @@ namespace MeshesHub.UI
                 Section.SELECTION => "Selection",
                 Section.TRANSFORM => "Transform",
                 Section.REMOVAL => "Removal",
+                Section.DECIMATE => "Decimate",
                 Section.UV => "UV",
                 Section.UV_EDITOR => $"UV Editor (UV{uvSettings.channel})",
                 Section.COMBINE => HasSession ? "Add to the open mesh" : "Combine",
@@ -1669,6 +1823,212 @@ namespace MeshesHub.UI
                 EditorApplication.delayCall += () => ApplyRemoval(action);
         }
 
+        // The counts come off the faces the window already holds rather than being worked out
+        // here, since this runs every repaint and reading a mesh apart to count its points is
+        // not free on the sort of model this section exists for.
+        private void DrawDecimateSection()
+        {
+            RefreshResultPreview();
+
+            bool turned = false;
+
+            DecimateAction action = DecimateView.Draw(decimateSettings, Faces().FaceCount, PointCount(),
+                _previewSection, PreviewPane(), _resultPreview, _previewNote, ref turned);
+
+            // The preview pane cannot ask for a repaint itself, so a drag inside it would
+            // turn the mesh once and then stop.
+            if (turned)
+                Repaint();
+
+            // Ends in a progress bar and possibly a dialog, and either way it changes which
+            // mesh the rest of the window is drawing, so it waits for the tick.
+            if (action == DecimateAction.DECIMATE)
+                EditorApplication.delayCall += RunDecimate;
+        }
+
+        private ResultPreview PreviewPane() => _previewPane ??= new ResultPreview();
+
+        // Kept up to date on the layout pass only, and only once the numbers have stopped
+        // moving. Dragging the Keep slider changes it on every mouse event it gets, and a
+        // decimation per event is a decimation the whole of which is thrown away before it
+        // is looked at. Waiting for them to settle turns a drag across the slider into one
+        // rebuild at the end of it.
+        private void RefreshResultPreview()
+        {
+            if (Event.current.type != EventType.Layout) return;
+
+            // Turned off, so the copy it was showing goes. It is a whole mesh held for the
+            // sake of a picture nobody is looking at any more.
+            if (!_previewSection)
+            {
+                if (!_resultPreview) return;
+
+                DiscardResultPreview();
+                _previewBuilt = null;
+
+                return;
+            }
+
+            Mesh source = Working();
+            if (!source) return;
+
+            // Still moving, so start the clock again and come back.
+            if (!decimateSettings.SameResultAs(_previewWanted))
+            {
+                _previewWanted = decimateSettings.Snapshot();
+                _previewSettleAt = EditorApplication.timeSinceStartup;
+                Repaint();
+                return;
+            }
+
+            if (_previewBuiltFor == source.GetInstanceID() && decimateSettings.SameResultAs(_previewBuilt)) return;
+
+            // Repainting on purpose, and the only place in this window that asks for one
+            // without something having happened. It is what keeps the clock running while
+            // the settings settle, and it stops the moment they have.
+            if (EditorApplication.timeSinceStartup - _previewSettleAt < PREVIEW_SETTLE)
+            {
+                Repaint();
+                return;
+            }
+
+            BuildResultPreview(source);
+        }
+
+        private void BuildResultPreview(Mesh source)
+        {
+            // Recorded before anything else, so a mesh too big to preview, or one the
+            // decimator hands nothing back for, is not asked again on the very next pass.
+            _previewBuilt = decimateSettings.Snapshot();
+            _previewBuiltFor = source.GetInstanceID();
+
+            DiscardResultPreview();
+
+            int faceCount = Faces().FaceCount;
+
+            // The one thing this pane must not do is make the window it is in feel slow.
+            // A hundred thousand faces takes seconds to collapse, and doing that behind a
+            // slider would read as the window having locked up.
+            if (faceCount > PREVIEW_FACE_LIMIT)
+            {
+                _previewNote = $"Too big to preview as you go ({faceCount} triangles). "
+                    + "Decimate is not limited, only the picture of it is.";
+                return;
+            }
+
+            if (!decimateSettings.Reaches(faceCount, PointCount()))
+            {
+                _previewNote = "The target is already what the mesh is.";
+                return;
+            }
+
+            try
+            {
+                _resultPreview = MeshDecimator.Decimate(source, decimateSettings);
+            }
+            catch (Exception exception)
+            {
+                Debug.LogException(exception);
+            }
+
+            if (!_resultPreview)
+            {
+                _previewNote = "Nothing came back from the collapse.";
+                return;
+            }
+
+            _resultPreview.hideFlags = HideFlags.HideAndDontSave;
+            _previewNote = $"{_resultPreview.triangles.Length / 3} triangles, {_resultPreview.vertexCount} vertices";
+        }
+
+        private void DiscardResultPreview()
+        {
+            if (_resultPreview)
+                DestroyImmediate(_resultPreview);
+
+            _resultPreview = null;
+            _previewNote = "";
+        }
+
+        // How many positions the mesh has, as against how many vertices, which is what a
+        // vertex budget is counted in. Worked out once per set of faces and kept, since the
+        // panel asks for it on every repaint.
+        private int PointCount()
+        {
+            MeshFaces faces = Faces();
+
+            if (_pointsFor == faces) return _points;
+
+            HashSet<int> points = new HashSet<int>();
+            foreach (int point in faces.Welded)
+                points.Add(point);
+
+            _points = points.Count;
+            _pointsFor = faces;
+
+            return _points;
+        }
+
+        private void RunDecimate()
+        {
+            if (!this || !HasSession) return;
+
+            Mesh source = Working();
+            if (!source) return;
+
+            Mesh result = null;
+
+            try
+            {
+                EditorUtility.DisplayProgressBar("Decimating", "Collapsing edges", .5f);
+                result = MeshDecimator.Decimate(source, decimateSettings);
+            }
+            catch (Exception exception)
+            {
+                Debug.LogException(exception);
+            }
+            finally
+            {
+                EditorUtility.ClearProgressBar();
+            }
+
+            if (!result)
+            {
+                EditorUtility.DisplayDialog("Could not decimate",
+                    "Nothing came back from the collapse. That usually means a mesh with no faces left in it, "
+                    + "or one made entirely of triangles with no area.", "OK");
+                return;
+            }
+
+            // A decimation is an edit like any other whichever way it is run: the source
+            // asset is never written to, Undo steps back over it and Revert throws it away.
+            // What the two differ in is what comes out at the end, so the new mesh gets a
+            // name of its own rather than the one the file it came from is already using.
+            Record(decimateSettings.ToNewSession ? "decimated copy" : "decimate", true);
+
+            if (decimateSettings.ToNewSession)
+                SuggestOutputName(NewMeshName());
+
+            // Face numbers mean nothing after this: most of them are gone and the rest have
+            // moved. Anything held over would be pointing at whatever now sits at that index.
+            //
+            // RememberSelection is not optional and is the same order every other operation
+            // that changes the face count uses. Clearing the selection without it leaves the
+            // end of frame watcher seeing a change nobody accounted for, and it records a
+            // step of its own holding the selection from before the decimation. Stepping back
+            // then lands on that one first, which puts old face numbers onto the new mesh, and
+            // since a step with no mesh in it does not rebuild the faces there is nothing to
+            // prune them: the next repaint reads off the end of the array.
+            selection.Clear();
+            RememberSelection();
+            _uvSession = null;
+
+            ReplaceWorkingMesh(result);
+        }
+
+        private string NewMeshName()
+            => decimateSettings.weldOutput ? $"{SourceName()}_Collider" : $"{SourceName()}_Decimated";
+
         private void DrawUvEditorSection()
         {
             int subMesh = ActiveSubMesh();
@@ -1761,17 +2121,83 @@ namespace MeshesHub.UI
             return _viewport;
         }
 
-        // Right clicking the view asks what to do with what is selected. Opened from inside
-        // the click, since a menu places itself off the event that opened it, and its items
-        // run later, which is exactly when a change to the mesh belongs.
+        // Right clicking the view is the short way to whatever is used most, so it leads with
+        // the things that are wanted constantly and keeps the material list, which used to be
+        // all it had, below them. Opened from inside the click, since a menu places itself
+        // off the event that opened it, and its items run later, which is exactly when a
+        // change to the mesh belongs.
+        //
+        // Nothing in here needs a selection to be worth showing any more. It used to say
+        // "select some faces first" and stop, which meant the one menu in the window was
+        // unreachable exactly when picking faces was the thing being looked for.
         private void ShowFaceMenu()
         {
             GenericMenu menu = new GenericMenu();
 
+            AddSelectionActions(menu);
+            menu.AddSeparator("");
+
+            menu.AddItem(new GUIContent("Unwrap UVs (Automatic)"), false, () => Want(UnwrapAutomatically));
+
+            AddDecimateActions(menu);
+
+            menu.AddSeparator("");
+            menu.AddItem(new GUIContent("Combine A New Mesh..."), false, () => Want(WantCombinePicker));
+
+            AddMaterialActions(menu);
+
+            menu.ShowAsContext();
+        }
+
+        private void AddSelectionActions(GenericMenu menu)
+        {
+            bool picking = selectionSettings.selecting;
+
+            // One item for both halves of it, ticked while it is on. Turning it off drops the
+            // selection with it, since a selection nothing can be added to or taken out of is
+            // only something to trip over later.
+            menu.AddItem(new GUIContent("Select Faces"), picking, () => Want(ToggleSelecting));
+
+            if (picking)
+            {
+                menu.AddItem(new GUIContent("Select All"), false,
+                    () => Want(() => ApplySelectionAction(SelectionAction.ALL)));
+
+                menu.AddItem(new GUIContent("Select None"), false,
+                    () => Want(() => ApplySelectionAction(SelectionAction.CLEAR)));
+
+                menu.AddItem(new GUIContent("Invert Selection"), false,
+                    () => Want(() => ApplySelectionAction(SelectionAction.INVERT)));
+
+                return;
+            }
+
+            menu.AddDisabledItem(new GUIContent("Select All"));
+            menu.AddDisabledItem(new GUIContent("Select None"));
+            menu.AddDisabledItem(new GUIContent("Invert Selection"));
+        }
+
+        // Both of these open the section rather than running anything. A decimation has a
+        // target on it that has to be looked at before it means the right thing, and the one
+        // number that matters is different for a collider than for anything else.
+        private void AddDecimateActions(GenericMenu menu)
+        {
+            menu.AddSeparator("");
+
+            menu.AddItem(new GUIContent("Decimate Mesh..."), false,
+                () => Want(() => OpenDecimate(DecimateInto.CURRENT)));
+
+            menu.AddItem(new GUIContent("Create Decimated Mesh..."), false,
+                () => Want(() => OpenDecimate(DecimateInto.NEW_SESSION)));
+        }
+
+        private void AddMaterialActions(GenericMenu menu)
+        {
+            menu.AddSeparator("");
+
             if (selection.IsEmpty)
             {
-                menu.AddDisabledItem(new GUIContent("Select some faces first"));
-                menu.ShowAsContext();
+                menu.AddDisabledItem(new GUIContent("Change material"));
                 return;
             }
 
@@ -1792,8 +2218,39 @@ namespace MeshesHub.UI
             menu.AddSeparator("Change material/");
             menu.AddItem(new GUIContent("Change material/New material"), false,
                 () => Want(() => AssignMaterial(subMeshCount)));
+        }
 
-            menu.ShowAsContext();
+        private void ToggleSelecting()
+        {
+            selectionSettings.selecting = !selectionSettings.selecting;
+
+            if (!selectionSettings.selecting)
+                selection.Clear();
+
+            _wantedSection = Section.SELECTION;
+        }
+
+        private void OpenDecimate(DecimateInto into)
+        {
+            decimateSettings.into = into;
+            _wantedSection = Section.DECIMATE;
+        }
+
+        // The tool is set to the automatic unwrap on the way past, since that is the one this
+        // asked for, and the section comes up so the channel and the margins it used are
+        // there to change rather than having to be guessed at from the result.
+        private void UnwrapAutomatically()
+        {
+            uvSettings.mode = UvToolMode.AUTOMATIC;
+            _wantedSection = Section.UV;
+
+            EditorApplication.delayCall += ApplyUvTool;
+        }
+
+        private void WantCombinePicker()
+        {
+            _wantedPicker = Picker.COMBINE;
+            _wantedSection = Section.COMBINE;
         }
 
         // The materials follow their slots. Moving faces about can leave a slot with nothing
@@ -2565,6 +3022,12 @@ namespace MeshesHub.UI
                 return;
             }
 
+            if (action == CombineAction.PICK_PREFAB)
+            {
+                ShowPrefabPicker();
+                return;
+            }
+
             // Combining can end in a dialog, and a dialog inside OnGUI leaves the layout
             // groups it opened above it unclosed.
             EditorApplication.delayCall += RunCombine;
@@ -2725,6 +3188,45 @@ namespace MeshesHub.UI
         // fix. It cannot be deferred instead: the picker remembers the view that was
         // drawing when it opened and sends its answer back there, so off a tick, with no
         // view drawing, nothing would ever come back.
+        // Which picker the quick actions asked for. The menu itself cannot open one: a menu
+        // item runs with no view drawing, and ObjectSelector remembers the view that was
+        // current when it was opened so it knows where to send the answer, so a picker raised
+        // from there sends ObjectSelectorClosed nowhere and picking silently does nothing.
+        private enum Picker
+        {
+            MESH, COMBINE
+        }
+
+        // Never on a layout pass. Getting out of one of those leaves the window with no
+        // layout worked out for the repaint that comes after it in the same frame, and every
+        // control in it then asks for a position in a group that has none. On any other pass
+        // the layout already stands and abandoning the pass costs a frame of drawing, which
+        // is a frame in which a picker window is going up over it anyway.
+        private void TakeWantedPicker()
+        {
+            if (!_wantedPicker.HasValue || Event.current.type == EventType.Layout) return;
+
+            Picker wanted = _wantedPicker.Value;
+            _wantedPicker = null;
+
+            if (wanted == Picker.MESH)
+                ShowMeshPicker();
+            else
+                ShowCombinePicker();
+        }
+
+        // Prefabs only, never the scene: what is in the scene is reached through the
+        // Hierarchy selection instead, since a picker takes one thing and the reason to go
+        // to the scene at all is taking several that stand in a particular arrangement.
+        private void ShowPrefabPicker()
+        {
+            _pickCancelled = false;
+            _prefabPickerId = GUIUtility.GetControlID(FocusType.Passive) + 300;
+            EditorGUIUtility.ShowObjectPicker<GameObject>(null, false, "", _prefabPickerId);
+
+            EndPassAfterPicker();
+        }
+
         private static void EndPassAfterPicker() => GUIUtility.ExitGUI();
 
         // Both pickers are the same picker as far as Unity is concerned, so which one was
@@ -2756,6 +3258,18 @@ namespace MeshesHub.UI
                     OfferPickedMesh(EditorGUIUtility.GetObjectPickerObject() as Mesh);
 
                 Event.current.Use();
+                return;
+            }
+
+            // A prefab goes through the same queue, and everything with a mesh on it under
+            // that prefab comes in placed where the prefab has it.
+            if (picker == _prefabPickerId)
+            {
+                if (!cancelled)
+                    CombineView.Queue(EditorGUIUtility.GetObjectPickerObject() as GameObject);
+
+                Event.current.Use();
+                Repaint();
                 return;
             }
 
@@ -2864,6 +3378,7 @@ namespace MeshesHub.UI
             selectionSettings = new SelectionToolSettings();
             transformSettings = new TransformSettings();
             removalSettings = new RemovalSettings();
+            decimateSettings = new DecimateSettings();
             uvSettings = new UvToolSettings();
             uvEditorSettings = new UvEditorSettings();
             combineSettings = new CombineSettings();

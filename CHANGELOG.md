@@ -50,11 +50,71 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tint plus an outline around its border, so it still reads when the mesh is wearing a
   material the same colour as the tint. Under **Preview Look** the tint steps back and
   the outline carries it, leaving the material visible.
+- **Quick actions on right click**, so the things reached for most are one click away
+  rather than a trip through the window.
+  - **In the view**: **Select Faces** turns picking on and off, and turning it off drops
+    the selection with it. **Select All**, **Select None** and **Invert Selection** below
+    it. **Unwrap UVs (Automatic)** runs the xatlas unwrap there and then and brings the UV
+    section up with the settings it used. **Decimate Mesh** and **Create Decimated Mesh**
+    open the decimate section set up for one or the other. **Combine A New Mesh** opens the
+    mesh picker, and what is picked lands in the combine list for confirmation as usual.
+    The material list that used to be all this menu had is still there, below them.
+  - The menu no longer refuses to open without a selection, which is what it used to do,
+    and which meant it was unreachable exactly when turning face picking on was the thing
+    being looked for.
+  - **In the Project and the Hierarchy**: **Meshes Hub > Open Mesh**, **Decimate Mesh**,
+    **Create Decimated Mesh** and **Combine**, each opening the window with the mesh loaded
+    and the right section up. Right clicking an FBX works, since the first mesh under it is
+    taken rather than asking for the sub asset to be found first.
+- **Decimate section.** Quadric error edge collapse: every edge is priced by how far the
+  surface would move if its ends were merged, the cheapest goes first, so flat areas are
+  spent before corners are.
+  - Target by **percentage of triangles**, an exact **triangle count**, or a **vertex
+    budget**.
+  - **Set Up For A Collider** in one press: 255 vertices, which is what PhysX cooks a
+    convex hull out of before it starts quietly dropping the rest, material seams let go
+    and every UV dropped.
+  - **Hold The Outline** and **Hold Material Seams** keep the open edges of the mesh and
+    the lines between materials where they are while the middle simplifies. Measured on a
+    curved sheet with a flat outline: let go, the edge is dragged .128 units in over a span
+    of 2, held it does not register at four decimal places.
+  - **Drop UVs And Normals** gives one vertex per position and nothing else on it, which is
+    what makes a vertex budget mean what it says. With UVs kept, a seam is one position
+    wearing two sets of them, and the mesh comes out with more vertices than the budget
+    asked for. Said in the panel rather than found out after an export.
+  - **Preview Result** puts a small viewport in the section showing what would come out,
+    with the triangle and vertex counts it actually reached under it. It is rebuilt only
+    when one of the numbers above it changes, and only once they have stopped changing, so
+    dragging a slider across its whole range is one rebuild at the end rather than one per
+    mouse event. Drag inside it to turn the result around. Above 60,000 triangles it says
+    so instead of rebuilding, since a decimation of that size takes seconds and would read
+    as the window having locked up; the decimation itself has no such limit. Turning it
+    round with the mouse, the light direction and the zoom all stay where you put them as
+    the mesh underneath is rebuilt, so an angle worth studying survives changing a number.
+  - **Result** chooses between decimating the mesh that is open and starting on the
+    decimated copy under a name of its own, `_Decimated` or `_Collider`. Either way it is
+    an edit like any other: Undo steps back over it, Revert throws it away, and the source
+    asset is never written to.
+  - No face is ever turned inside out and no triangle is ever duplicated on top of another,
+    both of which are checked before a collapse is taken rather than cleaned up after.
 - **Combine section.** Drop mesh assets into the list, or drop a whole model and every
   mesh hanging off it comes in at once, or use **Add a mesh** to pick from every mesh in
   the project by name rather than going and finding the file. Then **Combine**. Reachable
   before anything is open, from **Combine several** on the empty window, since it is the
   one thing here that makes a mesh rather than working on one.
+  - **Add a prefab** takes every mesh inside a prefab, each one placed where the prefab has
+    it, so something built out of parts comes out as one mesh shaped like it.
+  - **Add the scene selection** takes what is selected in the Hierarchy and keeps every
+    piece where it stands in relation to the others: walls and a roof stood up in the scene
+    are joined looking exactly as they do there. Dragging them out of the Hierarchy into
+    the drop zone does the same. **Nothing in the scene is read other than the transforms,
+    and nothing in it is changed.**
+  - A whole batch is taken together rather than one at a time, measured against the first
+    thing picked. Taken one at a time, three objects would each be placed by their own
+    origin and land on top of one another, which is the arrangement the scene was being
+    used to avoid.
+  - Says so when a piece is nested under a rotated parent with an uneven scale on it, since
+    that shears, and no position, rotation and scale can describe a shear.
   - With a mesh already open the button becomes **Add to the open mesh**, and the list is
     what is going into it rather than a recipe for something new. The additions are an edit
     like any other, so **Undo** takes them back out and **Revert** undoes the lot, and the

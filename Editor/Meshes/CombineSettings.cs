@@ -20,9 +20,40 @@ namespace MeshesHub.Meshes
         public Vector3 rotation = Vector3.zero;
         public Vector3 scale = Vector3.one;
 
+        // What it was taken off, when it came out of a prefab or off something in the scene.
+        // A dozen pieces of one building all say "Mesh" in an object field, and which is
+        // which is the only thing that makes the list readable.
+        public string sourceName = "";
+
+        // A transform nested under a rotated parent with a non uniform scale on it comes out
+        // sheared, and no position, rotation and scale can say that. The three below are then
+        // the closest thing to it rather than the thing itself, which is worth admitting to
+        // rather than quietly placing the piece somewhere it was not.
+        public bool sheared;
+
         public Matrix4x4 Placement => Matrix4x4.TRS(position, Quaternion.Euler(rotation), scale);
 
         public bool Mirrored => scale.x * scale.y * scale.z < 0f;
+
+        // Taken apart into the three the panel can show and edit. Shear is what is lost, and
+        // it is measured by building the three back up and seeing how far off they land.
+        public void PlaceAt(Matrix4x4 placement)
+        {
+            position = placement.GetPosition();
+            rotation = placement.rotation.eulerAngles;
+            scale = placement.lossyScale;
+
+            sheared = !Alike(Matrix4x4.TRS(position, Quaternion.Euler(rotation), scale), placement);
+        }
+
+        private static bool Alike(Matrix4x4 first, Matrix4x4 second)
+        {
+            for (int at = 0; at < 16; at++)
+                if (Mathf.Abs(first[at] - second[at]) > .001f)
+                    return false;
+
+            return true;
+        }
     }
 
     // What is going into a combine. The window keeps two of these: the one the panel draws,
@@ -101,10 +132,60 @@ namespace MeshesHub.Meshes
             }
         }
 
-        // Takes a mesh, or a model, in which case every mesh hanging off it comes in. That
-        // is the case this exists for: a bought model that arrived as a dozen pieces is
-        // dropped in once rather than picked apart by hand.
-        public bool AddFrom(UnityEngine.Object dropped)
+        public bool AnySheared
+        {
+            get
+            {
+                if (!place) return false;
+
+                foreach (CombineEntry entry in entries)
+                    if (entry.mesh && entry.sheared)
+                        return true;
+
+                return false;
+            }
+        }
+
+        // Anything that was dropped in or picked, in one go. A batch has to be taken together
+        // rather than one at a time: three things dragged out of the Hierarchy are three
+        // roots, and putting each one where its own origin says would stack all three on top
+        // of one another, which is exactly the arrangement the scene was being used to avoid.
+        // So the first object with a transform is the one everything is measured against, and
+        // whatever the rest were to it in the scene they still are in the mesh.
+        public bool AddAll(IReadOnlyList<UnityEngine.Object> dropped)
+        {
+            Matrix4x4 reference = Matrix4x4.identity;
+            bool placed = false;
+
+            foreach (UnityEngine.Object each in dropped)
+            {
+                if (!(each is GameObject root)) continue;
+
+                reference = root.transform.worldToLocalMatrix;
+                placed = true;
+                break;
+            }
+
+            bool added = false;
+
+            foreach (UnityEngine.Object each in dropped)
+                added |= AddFrom(each, reference, placed);
+
+            // Nothing carries a placement unless it was asked to, so a list of plain mesh
+            // assets behaves exactly as it did before any of this.
+            if (added && placed)
+                place = true;
+
+            return added;
+        }
+
+        public bool AddFrom(UnityEngine.Object dropped) => AddFrom(dropped, Matrix4x4.identity, false);
+
+        // Takes a mesh, or anything with meshes under it, in which case every one of them
+        // comes in. That is the case this exists for: a bought model that arrived as a dozen
+        // pieces, a prefab put together out of parts, or a building stood up in the scene out
+        // of walls and a roof, each dropped in once rather than picked apart by hand.
+        private bool AddFrom(UnityEngine.Object dropped, Matrix4x4 reference, bool placed)
         {
             if (dropped is Mesh mesh) return Add(mesh);
             if (!(dropped is GameObject model)) return false;
@@ -112,12 +193,25 @@ namespace MeshesHub.Meshes
             bool added = false;
 
             foreach (MeshFilter filter in model.GetComponentsInChildren<MeshFilter>(true))
-                added |= Add(filter.sharedMesh);
+                added |= Add(filter.sharedMesh, filter.transform, model.name, reference, placed);
 
             foreach (SkinnedMeshRenderer skinned in model.GetComponentsInChildren<SkinnedMeshRenderer>(true))
-                added |= Add(skinned.sharedMesh);
+                added |= Add(skinned.sharedMesh, skinned.transform, model.name, reference, placed);
 
             return added;
+        }
+
+        private bool Add(Mesh mesh, Transform sitting, string cameFrom, Matrix4x4 reference, bool placed)
+        {
+            if (!mesh) return false;
+
+            CombineEntry entry = new CombineEntry { mesh = mesh, sourceName = cameFrom };
+
+            if (placed)
+                entry.PlaceAt(reference * sitting.localToWorldMatrix);
+
+            entries.Add(entry);
+            return true;
         }
 
         // The same mesh twice is allowed on purpose, since two of something placed apart is
@@ -148,7 +242,9 @@ namespace MeshesHub.Meshes
                     mesh = entry.mesh,
                     position = entry.position,
                     rotation = entry.rotation,
-                    scale = entry.scale
+                    scale = entry.scale,
+                    sourceName = entry.sourceName,
+                    sheared = entry.sheared
                 });
             }
 

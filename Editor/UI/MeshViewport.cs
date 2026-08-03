@@ -115,6 +115,11 @@ namespace MeshesHub.UI
         private Vector2 _dragStart;
         private bool _dragged;
 
+        // Where the mesh being drawn stands, taken at the top of every pass. Picking is
+        // handed the faces rather than the mesh and needs somewhere to reject a ray that
+        // was never going to hit anything.
+        private Bounds _meshBounds;
+
         public int HoverFace { get; private set; } = -1;
 
         // While UVs are being edited by hand only one material can be worked on at a
@@ -168,7 +173,11 @@ namespace MeshesHub.UI
         {
             if (!mesh || rect.width <= 0f || rect.height <= 0f) return false;
 
-            UpdateCamera(rect, mesh.bounds);
+            // Kept for the picking below, which is handed the faces and not the mesh, and
+            // which runs on every mouse move the window is sent.
+            _meshBounds = mesh.bounds;
+
+            UpdateCamera(rect, _meshBounds);
 
             // Taken whether or not the handle is showing: a control id that comes and goes
             // takes every id handed out after it with it.
@@ -404,6 +413,12 @@ namespace MeshesHub.UI
             if (faces == null) return false;
 
             Ray ray = RayFrom(rect, mousePosition);
+
+            // The cursor spends most of its time over the background rather than over the
+            // mesh, and every one of those moves used to be measured against every triangle
+            // in it before arriving at nothing. One box test answers all of them.
+            if (!_meshBounds.IntersectRay(ray)) return false;
+
             Vector3[] positions = faces.Positions;
             float nearest = float.MaxValue;
 
